@@ -1,0 +1,126 @@
+import Darwin
+import Foundation
+
+struct Failure: Error, CustomStringConvertible {
+  let description: String
+  init(_ text: String) { description = text }
+}
+func require(_ condition: Bool, _ message: String) throws {
+  if !condition { throw Failure(message) }
+}
+func warn(_ message: String) {
+  FileHandle.standardError.write(Data((message + "\n").utf8))
+}
+func out(_ message: String) {
+  do { try FileHandle.standardOutput.write(contentsOf: Data((message + "\n").utf8)) } catch {
+    exit(1)
+  }
+}
+var fm: FileManager { FileManager.default }
+// Resolve the actual binary even when called through PATH or the pinentry/askpass symlinks.
+let executable = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
+  .resolvingSymlinksInPath()
+let installedExecutable = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+  .appendingPathComponent(".local/bin/secure-key-agent").resolvingSymlinksInPath()
+let vault: URL = {
+  let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+  if executable.path == installedExecutable.path {
+    return home.appendingPathComponent(".local/share/secure-key-agent")
+  }
+  // Isolate portable copies and integration fixtures from the installed identity.
+  return executable.deletingLastPathComponent().appendingPathComponent("vault")
+}()
+let gpgHome = vault.appendingPathComponent("gpg")
+let authSocket = vault.appendingPathComponent("agent.sock").path
+let identity = vault.appendingPathComponent("identity")
+let sshPublic = identity.appendingPathExtension("pub")
+let binaryDir = "/opt/homebrew/bin/"
+let childEnv = [
+  "PATH": "/usr/bin:/bin:/opt/homebrew/bin",
+  "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8",
+  "GNUPGHOME": gpgHome.path,
+  "SSH_ASKPASS": vault.appendingPathComponent("askpass").path,
+  "SSH_ASKPASS_REQUIRE": "force",
+]
+
+func secureDirectory(_ url: URL) throws {
+  if mkdir(url.path, 0o700) != 0 && errno != EEXIST { throw Failure("Cannot create \(url.path)") }
+  var s = stat()
+  try require(
+    lstat(url.path, &s) == 0 && (s.st_mode & S_IFMT) == S_IFDIR && s.st_uid == getuid()
+      && s.st_mode & 0o077 == 0, "Require a private, owner-only directory: \(url.path)")
+}
+func regular(_ url: URL) throws {
+  var s = stat()
+  try require(
+    lstat(url.path, &s) == 0 && (s.st_mode & S_IFMT) == S_IFREG && s.st_uid == getuid()
+      && s.st_mode & 0o077 == 0, "Missing or unsafe file: \(url.lastPathComponent)")
+}
+func helper(_ name: String) throws -> URL {
+  let link = vault.appendingPathComponent(name)
+  if symlink(executable.path, link.path) != 0 {
+    try require(
+      errno == EEXIST && link.resolvingSymlinksInPath() == executable, "Unexpected helper path")
+  }
+  return link
+}
+func lock<T>(_ name: String, _ operation: () throws -> T) throws -> T {
+  let fd = open(
+    vault.appendingPathComponent(name + ".lock").path, O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_RDWR,
+    0o600)
+  try require(fd >= 0, "Cannot open lock")
+  defer { close(fd) }
+  try require(flock(fd, LOCK_EX | LOCK_NB) == 0, "Another SecureKeyAgent operation is running")
+  return try operation()
+}
+func process(
+  _ path: String, _ args: [String], env: [String: String] = childEnv,
+  interactive: Bool = false, quiet: Bool = false
+) throws -> Process {
+  let p = Process()
+  p.executableURL = URL(fileURLWithPath: path)
+  p.arguments = args
+  p.environment = env
+  if !interactive { p.standardInput = FileHandle.nullDevice }
+  if quiet {
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
+  }
+  try p.run()
+  return p
+}
+func stop(_ p: Process) {
+  if p.isRunning {
+    p.terminate()
+    for _ in 0..<100 where p.isRunning { usleep(10000) }
+    if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+  }
+  p.waitUntilExit()
+}
+func run(
+  _ path: String, _ args: [String], env: [String: String] = childEnv, interactive: Bool = false,
+  limit: Int = 120, quiet: Bool = false
+) throws {
+  let p = try process(path, args, env: env, interactive: interactive, quiet: quiet)
+  if limit > 0 {
+    let until = ProcessInfo.processInfo.systemUptime + Double(limit)
+    while p.isRunning && ProcessInfo.processInfo.systemUptime < until && stopping == 0 {
+      usleep(20000)
+    }
+    if p.isRunning {
+      stop(p)
+      throw Failure("Operation interrupted or timed out")
+    }
+  }
+  p.waitUntilExit()
+  try require(
+    p.terminationReason == .exit && p.terminationStatus == 0,
+    "\((path as NSString).lastPathComponent) failed (\(p.terminationStatus))")
+}
+// A signal handler must not invoke Swift allocation or Foundation APIs.
+nonisolated(unsafe) var stopping: sig_atomic_t = 0
+func handleShutdown() {
+  signal(SIGINT) { _ in stopping = 1 }
+  signal(SIGTERM) { _ in stopping = 1 }
+  signal(SIGHUP) { _ in stopping = 1 }
+}

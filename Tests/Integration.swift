@@ -1,0 +1,119 @@
+import Darwin
+// Run from the package root with swift Tests/Integration.swift
+import Foundation
+
+struct TestFailure: Error {
+  let reason: String
+  init(_ s: String) { reason = s }
+}
+let fm = FileManager.default
+let root = URL(fileURLWithPath: fm.currentDirectoryPath)
+func integration() throws {
+  umask(0o077)
+  let temp = URL(fileURLWithPath: "/tmp/ska-test-" + UUID().uuidString)
+  try fm.createDirectory(at: temp, withIntermediateDirectories: false)
+  defer { try? fm.removeItem(at: temp) }
+  let app = temp.appendingPathComponent("secure-key-agent").path
+  let vault = temp.appendingPathComponent("vault")
+  let allow = vault.appendingPathComponent("fixture-approved")
+  let sock = vault.appendingPathComponent("agent.sock").path
+  func start(_ bin: String, _ args: [String], pipe: Pipe? = nil) throws -> Process {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: bin)
+    p.arguments = args
+    p.currentDirectoryURL = temp
+    var env = ProcessInfo.processInfo.environment
+    env["SSH_AUTH_SOCK"] = sock
+    p.environment = env
+    p.standardInput = FileHandle.nullDevice
+    if let pipe { p.standardOutput = pipe }
+    try p.run()
+    return p
+  }
+  @discardableResult func run(_ bin: String, _ args: [String], ok: Bool = true) throws -> Data {
+    let pipe = Pipe()
+    let p = try start(bin, args, pipe: pipe)
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    guard p.terminationReason == .exit && (p.terminationStatus == 0) == ok else {
+      throw TestFailure("\(args) status \(p.terminationStatus)")
+    }
+    return data
+  }
+  let sources = try fm.contentsOfDirectory(
+    at: root.appendingPathComponent("Sources/SecureKeyAgent"), includingPropertiesForKeys: nil
+  ).filter { $0.pathExtension == "swift" }.map(\.path)
+  try run(
+    "/usr/bin/swiftc",
+    [
+      "-swift-version", "6", "-target", "arm64-apple-macos26.0", "-D", "INTEGRATION_FIXTURE", "-o",
+      app,
+    ] + sources)
+  try fm.createDirectory(at: vault, withIntermediateDirectories: false)
+  try Data().write(to: allow)
+  for algorithm in ["mldsa44-ed25519", "ecdsa"] {
+    try run(app, ["ssh", "generate", algorithm])
+    try run(app, ["ssh", "generate", algorithm], ok: false)
+    try run(vault.appendingPathComponent("askpass").path, [], ok: false)
+    let agent = try start(app, ["ssh", "serve-local"])
+    do {
+      defer {
+        if agent.isRunning { kill(agent.processIdentifier, SIGTERM) }
+        agent.waitUntilExit()
+      }
+      for _ in 0..<200 {
+        if fm.fileExists(atPath: sock) { break }
+        usleep(10000)
+      }
+      guard fm.fileExists(atPath: sock) else { throw TestFailure("No socket") }
+      try run(app, ["ssh", "serve-local"], ok: false)
+      let test = ["-T", "vault/identity.pub"]
+      try run("/usr/bin/ssh-add", test)
+      try fm.removeItem(at: allow)
+      try run("/usr/bin/ssh-add", test, ok: false)
+      try Data().write(to: allow)
+      try run("/usr/bin/ssh-add", test)
+    }
+    guard !fm.fileExists(atPath: sock) else { throw TestFailure("Socket left behind") }
+    for name in ["SSH.json", "identity.pub", "identity"] {
+      try fm.removeItem(at: vault.appendingPathComponent(name))
+    }
+    print("PASS · " + algorithm)
+  }
+  try run(app, ["gpg", "init"])
+  try run(vault.appendingPathComponent("pinentry").path, [], ok: false)
+  @discardableResult func gpg(_ args: [String], ok: Bool = true) throws -> Data {
+    try run(app, ["gpg", "--batch", "--no-tty"] + args, ok: ok)
+  }
+  try gpg(["--quick-gen-key", "Test <test@example.invalid>", "brainpoolP512r1", "cert,sign", "1d"])
+  let listing = String(decoding: try gpg(["--with-colons", "--list-keys"]), as: UTF8.self)
+  guard
+    let fp = listing.split(separator: "\n").first(where: { $0.hasPrefix("fpr:") })?.split(
+      separator: ":"
+    ).last
+  else { throw TestFailure("Missing fingerprint") }
+  try gpg(["--quick-add-key", String(fp), "ky1024_bp512", "encr", "1d"])
+  let data = Data("temporary message".utf8)
+  try data.write(to: temp.appendingPathComponent("message"))
+  try gpg(["-r", String(fp), "-o", "msg.gpg", "--sign", "--encrypt", "message"])
+  let decrypt = ["--decrypt", "msg.gpg"]
+  guard try gpg(decrypt) == data else { throw TestFailure("Wrong plaintext") }
+  try fm.removeItem(at: allow)
+  let denied = try gpg(decrypt, ok: false)
+  guard denied.isEmpty else { throw TestFailure("Unexpected plaintext") }
+  try gpg(["--detach-sign", "message"], ok: false)
+  try Data().write(to: allow)
+  let status = String(
+    decoding: try gpg(["--status-fd", "1", "-o", "plain"] + decrypt), as: UTF8.self)
+  guard status.contains("VALIDSIG " + fp), status.contains("DECRYPTION_OKAY"),
+    try Data(contentsOf: temp.appendingPathComponent("plain")) == data
+  else { throw TestFailure("Recovery failed") }
+  guard !fm.fileExists(atPath: vault.appendingPathComponent("gpg/S.gpg-agent").path) else {
+    throw TestFailure("GPG socket remains")
+  }
+  print("PASS · GnuPG")
+}
+do { try integration() } catch {
+  print("FAIL", error)
+  exit(1)
+}

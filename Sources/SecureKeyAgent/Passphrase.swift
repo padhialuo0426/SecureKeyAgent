@@ -1,0 +1,112 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+// Helpers are short-lived invocations of the same executable via a private symlink.
+@_silgen_name("proc_pidpath") private func pidPath(
+  _ pid: Int32, _ buf: UnsafeMutableRawPointer, _ size: UInt32
+) -> Int32
+func parentPath() throws -> String {
+  var buf = [CChar](repeating: 0, count: 4096)
+  try require(pidPath(getppid(), &buf, 4096) > 0, "Parent unavailable")
+  return String(
+    decoding: buf.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+}
+struct Envelope: Codable, Equatable {
+  let key: Data
+  let ct: Data
+  var deviceOwner: Bool? = nil
+  var sealedSecret: Data? = nil
+}
+enum Passphrase: String {
+  case ssh = "SSH"
+  case gpg = "GPG"
+  var file: URL { vault.appendingPathComponent(rawValue + ".json") }
+  func initialize() throws {
+    if fm.fileExists(atPath: file.path) {
+      try regular(file)
+      return
+    }
+    #if INTEGRATION_FIXTURE
+      let box = Envelope(key: Data(), ct: Data(repeating: 7, count: 32))
+    #else
+      let key = try WrappingKey(accessControl: policy())
+      let pair = try key.publicKey.encapsulate()
+      let box = Envelope(key: key.dataRepresentation, ct: pair.encapsulated, deviceOwner: true)
+    #endif
+    try JSONEncoder().encode(box).write(to: file, options: .withoutOverwriting)
+  }
+  private func secret() throws -> SymmetricKey {
+    try regular(file)
+    let box = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: file))
+    #if INTEGRATION_FIXTURE
+      try require(
+        box.key.isEmpty
+          && fm.fileExists(atPath: vault.appendingPathComponent("fixture-approved").path),
+        "Fixture denied")
+      let raw = SymmetricKey(data: box.ct)
+    #else
+      let raw = try box.unlock(
+        reason: (self == .ssh ? TouchIDPrompt.legacySSH : .gpg).reason(), binding: binding)
+    #endif
+    // The v1 domain is part of the original key format. Renaming it changes the passphrase.
+    return HKDF<SHA256>.deriveKey(
+      inputKeyMaterial: raw, info: Data("TouchBridge/1/\(rawValue)".utf8), outputByteCount: 32)
+  }
+  func emit() throws {
+    var s = stat()
+    try require(
+      fstat(STDOUT_FILENO, &s) == 0 && [S_IFIFO, S_IFSOCK].contains(s.st_mode & S_IFMT),
+      "Expected a private pipe")
+    let hex = Array("0123456789abcdef".utf8)
+    let offset = self == .gpg ? 2 : 0
+    try LockedMemory.withBytes(count: 65 + offset) { bytes in
+      let key = try secret()
+      guard let ptr = bytes.baseAddress else { throw Failure("Buffer unavailable") }
+      if offset == 2 {
+        bytes[0] = 68
+        bytes[1] = 32
+      }
+      key.withUnsafeBytes { raw in
+        for i in 0..<32 {
+          bytes[offset + 2 * i] = hex[Int(raw[i] >> 4)]
+          bytes[offset + 2 * i + 1] = hex[Int(raw[i] & 15)]
+        }
+      }
+      bytes[offset + 64] = 10
+      try require(write(STDOUT_FILENO, ptr, bytes.count) == bytes.count, "Helper pipe failed")
+    }
+  }
+}
+func askpass() throws {
+  try require(
+    ["/usr/bin/ssh-add", "/usr/bin/ssh-keygen"].contains(parentPath()), "Untrusted caller")
+  try Passphrase.ssh.emit()
+}
+func pinentry() throws {
+  let agent = URL(fileURLWithPath: binaryDir + "gpg-agent").resolvingSymlinksInPath()
+  try require(parentPath() == agent.path, "Untrusted caller")
+  out("OK SecureKeyAgent")
+  while let line = readLine() {
+    let cmd = line.split(separator: " ").first ?? ""
+    switch cmd {
+    case "GETPIN":
+      do {
+        try Passphrase.gpg.emit()
+        out("OK")
+      } catch { out("ERR 83886179 Canceled") }
+      return
+    case "BYE":
+      out("OK")
+      return
+    case "GETINFO" where line == "GETINFO pid":
+      out("D \(getpid())")
+      out("OK")
+    case "OPTION", "RESET", "SETDESC", "SETPROMPT", "SETTITLE", "SETOK", "SETCANCEL", "SETERROR",
+      "SETKEYINFO", "SETREPEAT", "SETREPEATERROR", "SETQUALITYBAR", "SETQUALITYBAR_TT", "SETGENPIN",
+      "SETGENPIN_TT":
+      out("OK")
+    default: out("ERR 67109139 Unknown command")
+    }
+  }
+}
