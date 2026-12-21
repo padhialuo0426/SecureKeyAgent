@@ -1,10 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
 # A signed copy keeps SwiftPM's original build product intact.
 SIGN_IDENTITY ?= -
 BIN := secure-key-agent
 DEST := $(HOME)/.local/bin
 STAGE := .build/signed/$(BIN)
 
-.PHONY: release install test
+.PHONY: release install test unit integration keychain
 release:
 	swift build -c release
 	mkdir -p .build/signed
@@ -24,6 +25,13 @@ install: release
 	mv "$$tmp" "$(DEST)/$(BIN)"
 	"$(DEST)/$(BIN)" security-status
 
-test:
+test: unit integration
+
+unit:
 	swift test
+
+integration:
 	swift Tests/Integration.swift
+
+keychain:
+	swift Tests/Keychain.swift

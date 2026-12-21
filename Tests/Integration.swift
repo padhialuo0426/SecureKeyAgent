@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import Darwin
 // Run from the package root with swift Tests/Integration.swift
 import Foundation
@@ -40,9 +41,12 @@ func integration() throws {
     }
     return data
   }
-  let sources = try fm.contentsOfDirectory(
-    at: root.appendingPathComponent("Sources/SecureKeyAgent"), includingPropertiesForKeys: nil
-  ).filter { $0.pathExtension == "swift" }.map(\.path)
+  // Include every feature directory. Keep the fixture separate from the installed binary.
+  let sourceRoot = root.appendingPathComponent("Sources/SecureKeyAgent")
+  let sources = try fm.subpathsOfDirectory(atPath: sourceRoot.path)
+    .filter { $0.hasSuffix(".swift") }
+    .sorted()
+    .map { sourceRoot.appendingPathComponent($0).path }
   try run(
     "/usr/bin/swiftc",
     [

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import Foundation
 
 // Language selection affects only our reason, never system buttons or the authorization policy.

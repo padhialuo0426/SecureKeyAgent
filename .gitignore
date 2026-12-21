@@ -1,12 +1,22 @@
+# SwiftPM and Xcode
 .build/
 .swiftpm/
-vault/
-/secure-key-agent
+DerivedData/
+xcuserdata/
 .DS_Store
+/secure-key-agent
+
+# Local test reports and coverage
+/TESTING.md
+/TestResults/
 *.profraw
 *.profdata
 *.xcresult/
-xcuserdata/
+*.xccovreport
+*.log
+
+# Local secrets, signatures and runtime state
+vault/
 *.sig
 *.gpg
 *.asc
@@ -14,6 +24,11 @@ xcuserdata/
 *.key
 *.se
 *.pub
+*.p12
+*.pfx
+*.kbx
+*.rev
+*.sock
 id_*
 .env
 .env.*
