@@ -1,35 +1,37 @@
-# 安全与恢复
+# Security and recovery
 
-[中文首页](README.zh-CN.md) · [English](README.md) · [运行与升级](docs/operations.md)
+**English** · [简体中文](SECURITY.zh-CN.md)
 
-SecureKeyAgent 仍在开发中，未经独立安全审计。请先用临时身份验证工作流程，并为重要数据和账号准备独立的恢复途径。
+[Home](README.md) · [Operations and upgrades](docs/operations.md)
 
-## 选择密钥类型
+SecureKeyAgent is under development and has not undergone an independent security audit. Try the workflow with temporary keys first. Keep an independent way to recover important accounts and data.
 
-| 功能 | 设备丢失前需要准备什么 |
+## Plan for device loss
+
+| Key type | What to prepare |
 |---|---|
-| 原生 ML-DSA-87 文件签名 | 分发并核验公钥，制定换钥方案。设备绑定的私钥不能导出，公钥不能恢复签名能力 |
-| 导入的 SSH 密钥 | 独立加密保存原件，或在可授权时[导出并验证](docs/ssh.md)。保留另一条可用的服务器登录途径 |
-| 本地生成的 SSH 文件密钥 | 另设登录身份。仅复制加密文件不能保证在新设备上解锁 |
-| GPG | 用独立设备上的恢复密钥作为附加收件人，妥善保存吊销证书，并在隔离环境演练恢复。吊销证书不能解密历史文件 |
+| Native ML-DSA-87 signing key | Distribute and verify the public key. Plan how to rotate keys. You cannot export the device-bound private key or recover signing access from the public key. |
+| Imported SSH key | Keep a separately encrypted backup of the original, or [export and verify a copy](docs/ssh.md) while you can still authorize it. Keep another way to log in to the server. |
+| Locally generated SSH key file | Set up a second login identity. Copying the encrypted file alone may leave you unable to unlock it on another Mac. |
+| GPG | Add a recovery key held on another device as a recipient. Keep your revocation certificate safe and practice recovery in isolation. A revocation certificate cannot decrypt old messages. |
 
-**只有原生文件签名的长期私钥始终留在 Secure Enclave 的保护边界内。** SSH 和 GPG 使用软件私钥。钥匙串不自动提供可跨设备恢复的 SSH 备份，复制设备绑定的保护信息也不能代替独立备份。
+**Only native file signing keeps the long-term signing key inside the Secure Enclave.** SSH and GPG use software private keys. The local Keychain does not automatically provide a portable SSH backup. You also need a recovery plan independent of the device-bound data.
 
-## 批准之前
+## Before you approve a request
 
-- 根据系统策略，可通过 Touch ID、已配置且在附近的 Apple Watch 或 Mac 登录密码批准。知道登录密码的人也可能授权签名、解密和导出已导入的 SSH 私钥。密码应仅输入系统窗口。
-- 核对操作、密钥和目标路径。SSH 和 GPG 的提示不能证明请求来自你预期的服务器、文件或程序。不要接受陌生请求。
-- 限时授权会被同一控制终端中的脚本和后台进程使用。切换任务前用 `secure-key-agent ssh lock` 和 `secure-key-agent gpg lock` 撤销。已建立的远程会话仍可继续。
-- 不要转发代理或共享连接。目录权限和进程签名检查不能完全隔离同一账号下的恶意软件。保留未加密的私钥原件时，其他程序仍可直接使用它们。
+- Depending on system policy, macOS can accept Touch ID, a nearby Apple Watch set up for approval, or your Mac login password. Anyone who knows your login password may be able to approve signatures, decrypt data, or export imported SSH private keys. Enter your password only in a macOS system prompt.
+- Check the operation, key, and destination. An SSH or GPG prompt cannot establish which server, file, or program initiated the request. Reject unexpected prompts.
+- Scripts and background processes in the same controlling terminal may reuse a time-limited approval. Run `secure-key-agent ssh lock` and `secure-key-agent gpg lock` before switching tasks. Existing remote sessions can continue.
+- Avoid agent forwarding and sharing connections. File permissions and code signature checks cannot fully isolate the agent from malicious software running under your account. Other programs can still use any unencrypted private key files you keep.
 
-## 运行时保护
+## Runtime protections
 
-`security-status` 会核对代码签名和子进程调用关系，检查 Hardened Runtime 与 Core Dump 限制，并试验能否锁定和清零 64 KiB 内存。
+`security-status` checks code signatures, the relationship between the parent and worker processes, Hardened Runtime, and core dump limits. It also tests whether the program can lock and clear 64 KiB of memory.
 
-导入 SSH 密钥时，程序先用 `mlock` 锁定独立内存页。锁定失败则停止相关操作。用完受控缓冲区后以 `memset_s` 清零，随后解锁、释放。签名时向 OpenSSH 管道写完就清零相应缓冲区。macOS 27 配合新 SDK 可原地执行 AES-GCM，较早版本的 CryptoKit 可能先返回临时 Data。
+During SSH import, the program uses `mlock` to lock dedicated memory pages before reading the key. If locking fails, the operation stops. SecureKeyAgent clears its buffers with `memset_s` before unlocking and releasing the pages. During signing, it clears the key buffer as soon as it finishes writing to the OpenSSH pipe. With a recent SDK on macOS 27, AES-GCM operates in place. Earlier CryptoKit versions may return temporary Data objects.
 
-OpenSSH 工作进程在一次签名后退出。GPG 代理按连接回收原生后端。限时授权会暂时保留系统认证上下文。上述措施无法保证第三方库、管道、操作系统或异常退出时的所有副本均被覆盖。
+Each OpenSSH worker exits after signing once. The GPG proxy releases its native backend when the connection ends. Time-limited approvals retain a system authentication context temporarily. These measures cannot guarantee that every copy in libraries, pipes, or the operating system is erased, especially after an abnormal exit.
 
-## 报告安全问题
+## Report a security issue
 
-请使用 GitHub 仓库 Security 页面可用的私密披露渠道。如果没有私密入口，可在公开 Issue 中仅请求维护者提供联系方式。不要公开漏洞利用细节、私钥、口令、钥匙串内容或含身份信息的原始日志。
+Use a private reporting channel on the repository’s GitHub Security page if one is available. If there is no private channel, open a public issue only to ask the maintainer how to get in touch privately. Keep exploit details, private keys, passphrases, Keychain contents, and identifying logs out of public reports.

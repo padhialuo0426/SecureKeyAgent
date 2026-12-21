@@ -1,17 +1,19 @@
 # GnuPG
 
-[中文首页](../README.zh-CN.md) · [English](../README.md) · [后台服务](operations.md) · [安全与恢复](../SECURITY.md)
+**English** · [简体中文](gpg.zh-CN.md)
 
-SecureKeyAgent 使用 `/opt/homebrew/bin` 下的 GnuPG 工具和独立的密钥环。GnuPG 执行私钥操作，Secure Enclave 保护解锁口令。签名和解密分别授权。请先使用一次性身份，不要覆盖已有的 `~/.gnupg`。
+[Home](../README.md) · [Background services](operations.md) · [Security and recovery](../SECURITY.md)
 
-## 初始化并试用
+SecureKeyAgent uses the GnuPG tools in `/opt/homebrew/bin` and a dedicated keyring. GnuPG handles private key operations. The Secure Enclave protects the secret used to unlock the keyring. Signing and decryption require separate approvals. Start with a disposable identity and leave your existing `~/.gnupg` intact.
+
+## Initialize the keyring and try it out
 
 ```sh
 secure-key-agent gpg init
 secure-key-agent gpg --version
 ```
 
-以下示例仅用于空的专用密钥环，身份一天后过期。需要支持 `ky1024_bp512` 的 GnuPG，例如 2.5.24。命令从工程根目录运行，使用独立测试文件名。
+Use this example only with an empty, dedicated keyring. The test identity expires after one day. You need a GnuPG version that supports `ky1024_bp512`, such as 2.5.24. Run the commands from the repository root and use fresh filenames for the test outputs.
 
 ```sh
 secure-key-agent gpg --batch --quick-gen-key 'Test <test@example.invalid>' brainpoolP512r1 cert,sign 1d
@@ -22,20 +24,20 @@ secure-key-agent gpg -o recovered.md --decrypt sample.gpg
 cmp README.md recovered.md
 ```
 
-加密使用 ML-KEM-1024 与 Brainpool P-512 的混合算法，签名使用传统 ECDSA。先确认收件方支持混合密钥。重要数据请另加一个可以独立恢复的收件人。
+Encryption combines ML-KEM-1024 with Brainpool P-512. Signatures use classical ECDSA. Check that your recipient supports hybrid keys. For important data, add a recipient whose private key you can recover independently.
 
-## 启用按终端授权
+## Enable approvals per terminal session
 
-默认逐次批准。以下两条命令在第一个终端执行。若已配置后台服务，只需设定时长。
+By default, each operation prompts for approval. Run these commands in the first terminal. If the background service is already running, set only the duration.
 
 ```sh
 secure-key-agent gpg timeout 10
 secure-key-agent gpg serve
 ```
 
-设置限时授权后，包装命令要求代理已运行。前台运行与 [launchd 启动](operations.md) 二选一。如果专用目录已有原生 gpg-agent 监听，请先结束所有相关操作，再执行 `GNUPGHOME="$(secure-key-agent vault-path)/gpg" gpgconf --kill gpg-agent`，然后启动代理。
+Once you set an approval window, the wrapper expects the proxy to be running. Choose either a foreground process or a [launchd service](operations.md). If a native gpg-agent is already listening in the dedicated directory, finish all related operations, run `GNUPGHOME="$(secure-key-agent vault-path)/gpg" gpgconf --kill gpg-agent`, then start the proxy.
 
-在第二个终端检查代理。以下环境变量只影响括号内的命令。
+Check the proxy from a second terminal. The environment variable below applies only inside the subshell.
 
 ```sh
 (
@@ -45,20 +47,20 @@ secure-key-agent gpg serve
 )
 ```
 
-日常可直接使用 `secure-key-agent gpg ARGS...`。若要让普通 `gpg` 使用同一密钥环，请在目标终端设置上面的 `GNUPGHOME`。其他密钥环不会自动迁移。
+For daily use, run `secure-key-agent gpg ARGS...`. To use the same keyring with the standard `gpg` command, set `GNUPGHOME` in that terminal as shown above. Other keyrings stay in place.
 
-| 命令 | 行为 |
+| Command | Effect |
 |---|---|
-| `secure-key-agent gpg timeout` | 查看当前窗口 |
-| `secure-key-agent gpg timeout 10` | 设为 10 分钟，可选 1、2、5、10、30 |
-| `secure-key-agent gpg lock` | 撤销现有 GPG 授权，保留时长 |
+| `secure-key-agent gpg timeout` | Show the current approval window. |
+| `secure-key-agent gpg timeout 10` | Set a 10-minute window. Choose 1, 2, 5, 10, or 30 minutes. |
+| `secure-key-agent gpg lock` | Revoke active GPG approvals and keep the configured duration. |
 
-首次批准后开始固定计时，重复操作不会续期。关闭终端、超时、重启服务、设置变更或手动锁定都会阻止继续复用。撤销不会中止正在执行的操作。SSH 授权独立计算。
+The timer starts at the first approval. Later operations never extend it. Approvals expire when the window ends, the terminal closes, the service restarts, the setting changes, or you revoke them. Revocation leaves operations already in progress alone. SSH maintains separate approvals.
 
-## 代理如何判断用途
+## How the proxy identifies an operation
 
-代理检查本机 Homebrew GPG 的控制终端，从 Assuan 请求区分 `PKSIGN` 与 `PKDECRYPT`，并核对完整 keygrip。混合密钥的两个部分一起参与匹配。授权提示显示操作、密钥标识前缀、会话号和时长。同一终端中的其他程序也能发起请求。
+The proxy checks the controlling terminal of the local Homebrew GPG process. It distinguishes `PKSIGN` from `PKDECRYPT` in Assuan requests and matches the full keygrip. For hybrid keys, both components must match. The prompt shows the operation, keygrip prefix or prefixes, session ID, and duration. Other programs in the same terminal can also request operations.
 
-每个连接使用独立的原生 `gpg-agent --server` 后端。原生跨终端口令缓存保持关闭，只有成功的操作可以保留系统认证上下文。来源不明、没有控制终端或私钥导出等其他操作不会复用已有授权。
+Each connection gets its own native `gpg-agent --server` backend. GnuPG’s cross-terminal passphrase cache stays disabled. Only successful operations can retain a system authentication context. Unidentified callers, clients without a controlling terminal, and other operations such as private key export cannot reuse an approval.
 
-代理只托管标准 OpenPGP 套接字。不要把专用密钥环用于通用口令请求、纯对称加密或使用不同口令的外部身份。代理不会为 `GET_PASSPHRASE` 提供专用口令，也不提供 GnuPG 的 SSH、extra 或 browser 附加套接字。只传入可信的 GPG 参数。
+The proxy serves only the standard OpenPGP socket. Keep generic password requests, symmetric-only encryption, and external identities with different passphrases in a separate keyring. The proxy does not supply the dedicated passphrase to `GET_PASSPHRASE` or provide GnuPG’s SSH, extra, or browser sockets. Pass only trusted arguments to GPG.

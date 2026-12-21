@@ -1,25 +1,27 @@
-# 运行、升级与恢复
+# Operations, upgrades, and recovery
 
-[中文首页](../README.zh-CN.md) · [English](../README.md) · [SSH](ssh.md) · [GPG](gpg.md)
+**English** · [简体中文](operations.zh-CN.md)
 
-## 数据目录
+[Home](../README.md) · [SSH](ssh.md) · [GPG](gpg.md)
 
-运行 `secure-key-agent vault-path` 查看当前路径。默认安装版使用 `~/.local/share/secure-key-agent`，开发构建和独立副本使用各自二进制文件旁的 `vault/`。移动目录可能使程序找不到原钥匙串条目。不要在 Xcode 的 DerivedData 中保存正式身份。
+## Find your data
 
-| 位置 | 用途 |
+Run `secure-key-agent vault-path` to see the active data directory. The default installation uses `~/.local/share/secure-key-agent`. Development builds and standalone copies use a `vault/` directory next to their executable. Moving the directory may prevent the program from finding existing Keychain entries. Keep production identities out of Xcode’s DerivedData.
+
+| Location | Contents |
 |---|---|
-| macOS 本机钥匙串 | 已导入 SSH 密钥的设备绑定表示和加密副本 |
-| `signing.se`、`signing.pub` | 原生签名密钥的设备绑定表示与公钥 |
-| `agent.sock` | SSH 客户端连接点 |
-| `identity`、`identity.pub`、`SSH.json` | 单一的本地 OpenSSH 文件身份与保护信息 |
-| `gpg/`、`GPG.json` | GnuPG 专用密钥环与口令保护信息 |
-| `ssh-timeout.json`、`gpg-timeout.json` | 独立的限时授权设置 |
+| Local macOS Keychain | Device-bound key representations and encrypted copies of imported SSH keys |
+| `signing.se` and `signing.pub` | Device-bound representation and public key for native file signing |
+| `agent.sock` | Socket for SSH clients |
+| `identity`, `identity.pub`, and `SSH.json` | One locally generated OpenSSH identity and its protection data |
+| `gpg/` and `GPG.json` | Dedicated GnuPG keyring and passphrase protection data |
+| `ssh-timeout.json` and `gpg-timeout.json` | Independent approval window settings |
 
-## 登录后自动启动
+## Start services at login
 
-仓库提供 [SSH](../LaunchAgents/local.SecureKeyAgent.ssh.plist.in) 和 [GPG](../LaunchAgents/local.SecureKeyAgent.gpg.plist.in) 两份用户级模板。仅部署所需的服务。先导入至少一把 SSH 密钥，或按 [GPG 指南](gpg.md) 初始化密钥环并设定时长。确保没有其他进程占用对应的套接字。已有同名启动项时先查看其内容，不要直接覆盖。
+The repository provides per-user templates for [SSH](../LaunchAgents/local.SecureKeyAgent.ssh.plist.in) and [GPG](../LaunchAgents/local.SecureKeyAgent.gpg.plist.in). Install only the services you need. For SSH, import at least one key first. For GPG, follow the [GPG guide](gpg.md) to initialize the keyring and set an approval window. Check that no other process is listening on the corresponding socket. Inspect any existing launch agent with the same name before changing it.
 
-从工程根目录运行下列命令，按需把 `service=ssh` 改成 `service=gpg`。模板面向默认安装路径。
+Run the following commands from the repository root. Change `service=ssh` to `service=gpg` to install the GPG service. Both templates assume the default installation path.
 
 ```sh
 (
@@ -37,11 +39,11 @@
 )
 ```
 
-启动项只负责运行代理。SSH 客户端需要设置 `SSH_AUTH_SOCK` 或 `IdentityAgent`。普通 GPG 客户端需要选择正确的密钥环。没有交互式图形会话时，不能保证系统能显示授权窗口。
+Launch agents start the services. Configure SSH clients with `SSH_AUTH_SOCK` or `IdentityAgent` and point ordinary GPG clients at the correct keyring. macOS may be unable to display authentication prompts without an interactive graphical session.
 
-## 升级
+## Upgrade
 
-先结束进行中的签名、解密和密钥管理操作。对每个已加载的服务分别执行第一条命令，全部停止后再安装，最后重新加载原来的服务。下例以 SSH 为例。
+Finish any signing, decryption, or key management operations first. Unload each running service before installing the update. Then reload the services you used previously. This example covers SSH.
 
 ```sh
 launchctl bootout "gui/$(id -u)/local.SecureKeyAgent.ssh"
@@ -50,11 +52,11 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.SecureKeyAg
 secure-key-agent security-status
 ```
 
-若使用前台服务，请用 Ctrl-C 停止，再手动启动。更新程序签名后 macOS 可能重新询问钥匙串访问权限。仓库中的 `make install` 不会自行重启登录服务。
+If you run a foreground service, stop it with Ctrl-C and restart it manually. macOS may ask for Keychain access again after a code signature change. The repository’s `make install` does not restart login services.
 
-### 旧版指纹策略
+### Migrate keys that require the original fingerprints
 
-`secure-key-agent auth status` 查看可用认证方式及条目策略。标有 `original Touch ID` 的旧条目仍要求原指纹。确认有独立备份并停止对应代理后，按条目选择以下命令。
+Run `secure-key-agent auth status` to inspect available authentication methods and policies. Entries marked `original Touch ID` still require the original fingerprints. Verify your independent backup and stop the corresponding agent before choosing the command for each entry.
 
 ```sh
 secure-key-agent auth upgrade ssh demo
@@ -62,16 +64,16 @@ secure-key-agent auth upgrade local-ssh
 secure-key-agent auth upgrade gpg
 ```
 
-先使用原指纹，再验证新策略。程序比对解锁结果，一致后才写回。迁移不导出 SSH 私钥，不改变公钥或 GPG 派生口令。迁移后请勿降级到无法识别新格式的程序。既有原生 ML-DSA-87 签名私钥无法原地更换访问策略。
+Use the original fingerprint to approve the change, then verify the new policy. The program compares the recovered secrets and writes the change only if they match. Migration preserves the public keys and derived GPG passphrase without exporting SSH private keys. After migrating, avoid downgrading to a release that cannot read the new format. You cannot change the access policy of an existing native ML-DSA-87 signing key in place.
 
-## 排查
+## Troubleshooting
 
-| 现象 | 检查方法 |
+| Symptom | What to check |
 |---|---|
-| SSH 找不到身份 | 核对 `ssh -G 主机名` 中的 IdentityAgent、IdentityFile 和 `ssh-add -l` 使用的套接字 |
-| 每次都要求授权 | 检查 timeout 值、是否有控制终端、是否为同一密钥及同一用途 |
-| GPG 找不到密钥 | 对照 `gpgconf --list-dirs homedir` 和 `secure-key-agent vault-path` 下的 gpg 目录 |
-| 代理拒绝启动 | 检查 `secure-key-agent security-status`、套接字是否被占用和目录权限 |
-| 无法导出 | 检查新路径、父目录和目标卷是否支持 0600 文件权限 |
+| SSH cannot find an identity | Compare `IdentityAgent` and `IdentityFile` in `ssh -G HOST` with the socket used by `ssh-add -l`. |
+| Every operation prompts for approval | Check the timeout, the controlling terminal, and whether you are using the same key for the same purpose. |
+| GPG cannot find a key | Compare `gpgconf --list-dirs homedir` with the `gpg` directory under the path returned by `secure-key-agent vault-path`. |
+| The agent will not start | Run `secure-key-agent security-status`. Check socket ownership, directory permissions, and whether another process is already listening. |
+| Export fails | Check the new filename, parent directory, and whether the volume supports `0600` permissions. |
 
-系统弹窗自动跟随 macOS 语言偏好，支持简体中文、繁体中文、英语、日语及韩语。没有匹配时使用英语。
+Prompts follow the macOS language preferences. Supported languages are Simplified Chinese, Traditional Chinese, English, Japanese, and Korean. The fallback is English.

@@ -1,8 +1,10 @@
-# 在 Secure Enclave 中签署文件
+# Sign files with the Secure Enclave
 
-[中文首页](../README.zh-CN.md) · [English](../README.md) · [备份与恢复](../SECURITY.md)
+**English** · [简体中文](signing.zh-CN.md)
 
-`keygen` 为当前数据目录创建一个 ML-DSA-87 签名身份，已有身份不会被覆盖。生成后妥善保留数据目录和公钥。这个身份不能导出私钥或迁移到另一台 Mac。
+[Home](../README.md) · [Backup and recovery](../SECURITY.md)
+
+`keygen` creates one ML-DSA-87 signing identity in the current data directory. It refuses to overwrite an existing identity. Keep the directory and the public key safe. You cannot export the private key or move the signing identity to another Mac.
 
 ```sh
 secure-key-agent keygen
@@ -10,22 +12,22 @@ secure-key-agent sign document.pdf document.pdf.sig
 secure-key-agent verify "$(secure-key-agent vault-path)/signing.pub" document.pdf document.pdf.sig
 ```
 
-签名之前，请核对弹窗中的文件大小和 SHA-256 前 16 个十六进制字符。可以用 `shasum -a 256 document.pdf` 查看完整摘要。工具会把文件一次读入内存，适合常规大小的文件。已经存在同名签名时会拒绝覆盖。
+Before approving a signature, check the file size and the first 16 hexadecimal characters of the SHA-256 digest in the prompt. Run `shasum -a 256 document.pdf` to see the full digest. The tool reads the entire file into memory, so choose a file that fits comfortably in memory. It refuses to overwrite an existing signature.
 
-## 把签名交给收件人
+## Send a signature to a recipient
 
-发送原文件、签名及 `signing.pub`。通过独立可信渠道核对公钥指纹。收件人无需持有私钥，使用收到的公钥运行以下命令即可。
+Send the original file, the signature, and `signing.pub`. Verify the public key fingerprint through a separate trusted channel. The recipient can verify the file using the public key alone.
 
 ```sh
 secure-key-agent verify signing.pub document.pdf document.pdf.sig
 ```
 
-| 项目 | 约定 |
+| Property | Value |
 |---|---|
-| 签名算法 | Pure ML-DSA-87 |
-| 上下文 | UTF-8 编码的 `SecureKeyAgent/file/v1` |
-| 输入 | 文件原始字节 |
-| 公钥 | 2592 字节，二进制 |
-| 签名 | 4627 字节，二进制 |
+| Signature algorithm | Pure ML-DSA-87 |
+| Context | `SecureKeyAgent/file/v1` encoded as UTF-8 |
+| Input | Original file bytes |
+| Public key | 2,592 bytes, binary |
+| Signature | 4,627 bytes, binary |
 
-上下文是签名的一部分。验签端必须使用同样的上下文。此格式独立于 SSH 的 SSHSIG 和 OpenPGP。不同用途请分别使用 [SSH](ssh.md) 或 [GPG](gpg.md) 命令。
+The context is part of the signature. A verifier must use exactly the same context. This standalone format is distinct from SSHSIG and OpenPGP. For those formats, use the [SSH](ssh.md) or [GPG](gpg.md) commands.

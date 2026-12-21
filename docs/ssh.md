@@ -1,10 +1,12 @@
-# SSH 与 Git
+# SSH and Git
 
-[中文首页](../README.zh-CN.md) · [English](../README.md) · [登录后自动启动](operations.md) · [安全与恢复](../SECURITY.md)
+**English** · [简体中文](ssh.zh-CN.md)
 
-## 导入第一把密钥
+[Home](../README.md) · [Start at login](operations.md) · [Security and recovery](../SECURITY.md)
 
-先准备一把已独立备份的 OpenSSH 密钥。以下示例将它命名为 `demo`。只把导入命令中的路径替换成你的实际私钥路径。
+## Import your first key
+
+Start with an OpenSSH key that you have backed up independently. The example names it `demo`. Replace the path in the import command with the path to your private key.
 
 ```sh
 secure-key-agent ssh import demo /path/to/private_key
@@ -12,22 +14,24 @@ secure-key-agent ssh list
 secure-key-agent ssh public demo
 ```
 
-程序用系统 OpenSSH 校验密钥，为每把密钥创建独立的 Secure Enclave ML-KEM-1024 保护密钥，通过 AES-256-GCM 加密输入文件，将加密副本存进本机钥匙串。名称和公钥绑定到密文。源文件仍在原处。原件有口令时，导入和使用都需要在代理所在的前台终端输入，程序不另存原口令。
+SecureKeyAgent validates the key with the system OpenSSH tools. For each imported key, it creates a separate ML-KEM-1024 protection key in the Secure Enclave, encrypts the input file with AES-256-GCM, and stores the encrypted copy in the local Keychain. The name and public key are bound to the ciphertext.
 
-- 接受当前用户所有、仅本人可读写的 OpenSSH 普通文件，最大 64 KiB。拒绝符号链接。
-- 支持 Ed25519、ECDSA P-256/384/521、ML-DSA-44 + Ed25519 和 RSA。RSA 仅使用 SHA-2 签名。系统 OpenSSH 必须支持对应算法。
-- 每个数据目录最多 24 个条目。名称可用小写字母、数字、下划线和连字符，长度为 1 至 48，不能以连字符开头。拒绝重名和重复公钥。
-- 重新安装时请保持程序路径不变。钥匙串服务名与数据目录相关。
+The original file stays in place. If it has a passphrase, enter it when importing and again when using the key. Run the agent in a foreground terminal so you can answer the prompt. SecureKeyAgent does not save the original passphrase.
 
-## 启动代理
+- The key must be a regular OpenSSH file owned by you, with no permissions for other users or groups. The maximum size is 64 KiB. Symbolic links are rejected.
+- Supported algorithms include Ed25519, ECDSA P-256/384/521, ML-DSA-44 + Ed25519, and RSA with SHA-2 signatures only. Your system OpenSSH must also support the algorithm.
+- Each data directory can hold up to 24 entries. Use 1 to 48 lowercase letters, digits, underscores, or hyphens. Names cannot start with a hyphen. Both names and public keys must be unique.
+- Keep the installation path stable when reinstalling. The Keychain service name depends on the data directory.
 
-在第一个终端运行服务。省略名称则提供全部导入身份，也可以指定多个名称。前台服务按 Ctrl-C 停止。导入和移除时先停止当前服务。
+## Start the agent
+
+Run the service in the first terminal. Omit the name to offer all imported identities, or supply several names to limit the selection. Press Ctrl-C to stop a foreground service. Stop the service before importing or removing keys.
 
 ```sh
 secure-key-agent ssh serve demo
 ```
 
-在另一个终端执行以下命令。选择只包含公钥的独立路径，避免 SSH 直接读取源文件。若已有同名公钥，请先核对，避免覆盖。
+Run the following commands in a second terminal. Use a separate path containing only the public key so SSH will use the agent. Check for an existing `demo.pub` before redirecting output to that path.
 
 ```sh
 export SSH_AUTH_SOCK="$(secure-key-agent vault-path)/agent.sock"
@@ -36,17 +40,17 @@ secure-key-agent ssh public demo > demo.pub
 ssh-add -T demo.pub
 ```
 
-`ssh-add -T` 在本机完成一次签名与验签，不连接服务器。确认公钥已在目标服务器授权后，使用以下命令登录，替换示例账号与主机名。
+`ssh-add -T` signs and verifies a challenge locally without connecting to a server. Once the server authorizes the public key, replace the example username and hostname and connect.
 
 ```sh
 ssh -o IdentitiesOnly=yes -o ForwardAgent=no -i "$PWD/demo.pub" user@example.org
 ```
 
-要长期使用，可在 `~/.ssh/config` 中为指定主机设置 `IdentityAgent ~/.local/share/secure-key-agent/agent.sock`、`IdentityFile`（指向上述公钥）和 `IdentitiesOnly yes`。Git 和 `ssh-add` 还需要在启动它们的环境中设置 `SSH_AUTH_SOCK`。
+For a persistent setup, configure `IdentityAgent ~/.local/share/secure-key-agent/agent.sock`, `IdentityFile` pointing to the public key, and `IdentitiesOnly yes` for the host in `~/.ssh/config`. Set `SSH_AUTH_SOCK` in the environment that launches Git and `ssh-add` as well.
 
-## 为当前仓库签名
+## Sign commits in the current repository
 
-将公钥保存在仓库之外的固定位置。以下命令仅更改当前 Git 仓库。提交签名和推送登录分别需要对应平台的签名公钥与认证公钥登记。
+Keep the public key at a stable path outside the repository. The following commands change only the current repository. On your hosting platform, register the public key for signing commits and for authenticating pushes as appropriate.
 
 ```sh
 git config --local gpg.format ssh
@@ -54,7 +58,7 @@ git config --local user.signingkey /absolute/path/to/demo.pub
 git config --local commit.gpgsign true
 ```
 
-本地验签还需通过 `gpg.ssh.allowedSignersFile` 指向可信签名者文件。独立文件验签示例使用测试主体和专用命名空间。
+For local commit verification, set `gpg.ssh.allowedSignersFile` to a trusted signers file. The following standalone file example uses a test principal and a dedicated namespace.
 
 ```sh
 printf 'local test\n' > message.txt
@@ -63,7 +67,7 @@ ssh-keygen -Y sign -f demo.pub -n local-test message.txt
 ssh-keygen -Y verify -f allowed_signers -I test -n local-test -s message.txt.sig < message.txt
 ```
 
-## 限时授权与连接复用
+## Reuse approvals and connections
 
 ```sh
 secure-key-agent ssh timeout 10
@@ -71,11 +75,15 @@ secure-key-agent ssh timeout
 secure-key-agent ssh lock
 ```
 
-新安装按次确认。可选 1、2、5、10、30 分钟。授权标识包含用户、控制终端、会话号、会话首进程启动时间和公钥。弹窗会显示密钥名称、短指纹、会话号与期限。同一终端下不同进程可以共用授权。更换终端、会话结束或无法核实调用方时，需要重新授权。
+Fresh installations prompt for every request. You can choose 1, 2, 5, 10, or 30 minutes. Each approval is scoped to the user, controlling terminal, session ID, session leader’s start time, and public key. The prompt shows the key name, short fingerprint, session ID, and duration.
 
-计时从首次批准开始，睡眠也计入。调用不续期。修改时长、执行 `ssh lock` 或重启代理会清除授权。锁定不会中断已打开的远端会话。同一终端启动的脚本也可能使用这段授权，请勿开启代理转发。
+Different processes in one terminal can share an approval. A new terminal, an ended session, or a caller whose identity cannot be verified requires fresh approval. The timer starts at the first approval and includes time spent asleep. Subsequent requests never extend it.
 
-可选的连接复用仅适用于指定主机。首先在交互式 zsh 启动配置中添加以下代码并打开新终端。
+Changing the duration, running `ssh lock`, or restarting the agent clears approvals. Locking leaves existing remote sessions open. Scripts in the same terminal can also use the approval. Keep agent forwarding disabled.
+
+### Optional SSH connection sharing
+
+Enable connection sharing only for selected hosts. First add this block to your interactive zsh startup file, then open a new terminal.
 
 ```sh
 if [[ -o interactive && -x "$HOME/.local/bin/secure-key-agent" ]]; then
@@ -87,7 +95,7 @@ if [[ -o interactive && -x "$HOME/.local/bin/secure-key-agent" ]]; then
 fi
 ```
 
-将下列规则加到 SSH 配置末尾。把 `example-host` 替换为现有主机别名，并确保该主机实际使用 `demo` 对应的公钥。
+Append the rule below to your SSH configuration. Replace `example-host` with an existing host alias and check that the host uses the public key for `demo`.
 
 ```sshconfig
 Match originalhost example-host exec "~/.local/bin/secure-key-agent ssh _mux demo %C"
@@ -96,25 +104,25 @@ Match originalhost example-host exec "~/.local/bin/secure-key-agent ssh _mux dem
     ControlPersist 10m
 ```
 
-`ControlPersist` 只计算空闲时间。代理另外校验会话和授权期限，到期时请求主连接停止接受新会话。路径变量仅用于选择套接字。同一用户的恶意程序仍有可能直接访问控制套接字。
+`ControlPersist` measures idle time. The agent also checks the terminal session and approval deadline. When the approval expires, it asks the master connection to stop accepting new sessions. The environment variable only selects a socket path. Malicious software running as the same user could still access the control socket directly.
 
-## 导出与移除
+## Export or remove a key
 
-只可导出已导入的条目。导出命令在本机单独请求系统授权，不能通过 SSH 套接字触发。请核对名称、完整指纹与目标路径。
+Only imported entries can be exported. Export requires separate local approval and cannot be triggered through the SSH socket. Check the name, full fingerprint, and destination path.
 
 ```sh
 secure-key-agent ssh export demo --output /Volumes/Backup/demo
 ```
 
-请使用已加密、支持文件权限的离线卷。目标必须是新文件，权限为 `0600`。原来没有口令的文件导出后仍是明文，持有它的人可直接使用。取消认证不会创建文件。导出不移除钥匙串条目。
+Use an encrypted offline volume that supports file permissions. The destination must be a new file. SecureKeyAgent creates it with mode `0600`. If the original key had no passphrase, the exported file contains the unencrypted key and anyone with a copy can use it. Canceling authentication creates no file. Export leaves the Keychain entry intact.
 
-如需移除，先验证独立备份并停止代理。执行 `secure-key-agent ssh remove demo SHA256:完整指纹`，使用 `ssh list` 显示的完整指纹。此命令只删除钥匙串副本。
+To remove a key, verify an independent backup and stop the agent first. Run `secure-key-agent ssh remove demo SHA256:FULL_FINGERPRINT` with the full fingerprint shown by `ssh list`. This deletes only the Keychain copy.
 
-## 单独生成本地 SSH 密钥
+## Generate a separate local SSH key
 
 ```sh
 secure-key-agent ssh generate mldsa44-ed25519
 secure-key-agent ssh serve-local
 ```
 
-也可显式选择 `ecdsa` 生成 P-521 密钥。OpenSSH 在数据目录中创建加密私钥文件和 `identity.pub`，由硬件保护文件解锁口令。每份安装只支持一把这样的本地密钥。`serve-local` 和 `serve` 共用套接字，不能同时运行。前者始终单独授权。
+You can also select `ecdsa` to generate a P-521 key. OpenSSH creates an encrypted private key file and `identity.pub` in the data directory. Hardware protects the secret used to unlock the file. Each installation supports one such local identity. `serve-local` and `serve` share a socket, so run only one at a time. `serve-local` always requires a separate approval.

@@ -8,17 +8,17 @@ SecureKeyAgent 用 Swift 编写，通过 macOS 钥匙串和 Secure Enclave 保�
 
 | 想做什么 | 从这里开始 | 私钥在哪里使用 |
 |---|---|---|
-| 让 SSH 和 Git 使用已有密钥 | [导入 SSH 密钥](docs/ssh.md) | 钥匙串保存加密副本，OpenSSH 在内存中签名 |
-| 使用 GPG 签名或加密文件 | [配置 GnuPG](docs/gpg.md) | GnuPG 使用专用密钥环，Secure Enclave 保护解锁口令 |
-| 让签名私钥始终留在安全芯片里 | [硬件文件签名](docs/signing.md) | Secure Enclave 生成 ML-DSA-87 密钥对并签名 |
+| 让 SSH 和 Git 使用已有密钥 | [导入 SSH 密钥](docs/ssh.zh-CN.md) | 钥匙串保存加密副本，OpenSSH 在内存中签名 |
+| 使用 GPG 签名或加密文件 | [配置 GnuPG](docs/gpg.zh-CN.md) | GnuPG 使用专用密钥环，Secure Enclave 保护解锁口令 |
+| 让签名私钥始终留在安全芯片里 | [硬件文件签名](docs/signing.zh-CN.md) | Secure Enclave 生成 ML-DSA-87 密钥对并签名 |
 
-**导入不会删除原文件。** 使用正式密钥前，请先读[安全与恢复说明](SECURITY.md)。硬件文件签名采用独立格式，不能直接用作 SSH 登录密钥或 OpenPGP 签名。
+**导入不会删除原文件。** 使用正式密钥前，请先读[安全与恢复说明](SECURITY.zh-CN.md)。硬件文件签名采用独立格式，不能直接用作 SSH 登录密钥或 OpenPGP 签名。
 
 ## 安装
 
-需要搭载 Apple 芯片的 Mac、macOS 26 或更高版本，以及支持相应 CryptoKit 接口的 Swift 工具链。建议使用 Xcode 27 或更新版本。SSH 使用系统 OpenSSH。只有 GPG 功能需要额外安装 [GnuPG](docs/gpg.md)。
+需要搭载 Apple 芯片的 Mac、macOS 26 或更高版本，以及支持相应 CryptoKit 接口的 Swift 工具链。建议使用 Xcode 27 或更新版本。SSH 使用系统 OpenSSH。只有 GPG 功能需要额外安装 [GnuPG](docs/gpg.zh-CN.md)。
 
-在新环境中执行以下命令。已有安装时，请先看[升级步骤](docs/operations.md)。
+在新环境中执行以下命令。已有安装时，请先看[升级步骤](docs/operations.zh-CN.md)。
 
 ```sh
 git clone https://github.com/padhialuo0426/SecureKeyAgent.git
@@ -56,16 +56,16 @@ secure-key-agent verify "$(secure-key-agent vault-path)/signing.pub" message.txt
 
 可选 1、2、5、10、30 分钟。从首次批准开始计时，重复使用不延长时间。切换终端或密钥时需重新授权。同一终端的脚本也可能复用授权，运行不可信命令前请先撤销。SSH 私钥导出始终单独确认。
 
-限时授权需要启动对应的 [SSH](docs/ssh.md) 或 [GPG](docs/gpg.md) 代理。新安装未设置时逐次确认。
+限时授权需要启动对应的 [SSH](docs/ssh.zh-CN.md) 或 [GPG](docs/gpg.zh-CN.md) 代理。新安装未设置时逐次确认。
 
 ## 文档
 
-- [SSH 与 Git](docs/ssh.md) · 导入、签名、连接复用、导出与移除
-- [GnuPG](docs/gpg.md) · 专用密钥环、混合加密、按用途授权
-- [硬件文件签名](docs/signing.md) · 密钥生命周期、文件格式和验签
-- [安装与运行](docs/operations.md) · 启动项、更新与故障排查
-- [开发指南](docs/development.md) · 工程结构、Xcode 和测试命令
-- [安全与恢复](SECURITY.md) · 授权范围、备份限制和问题报告
+- [SSH 与 Git](docs/ssh.zh-CN.md) · 导入、签名、连接复用、导出与移除
+- [GnuPG](docs/gpg.zh-CN.md) · 专用密钥环、混合加密、按用途授权
+- [硬件文件签名](docs/signing.zh-CN.md) · 密钥生命周期、文件格式和验签
+- [安装与运行](docs/operations.zh-CN.md) · 启动项、更新与故障排查
+- [开发指南](docs/development.zh-CN.md) · 工程结构、Xcode 和测试命令
+- [安全与恢复](SECURITY.zh-CN.md) · 授权范围、备份限制和问题报告
 
 ## 许可证
 
