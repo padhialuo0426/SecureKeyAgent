@@ -1,6 +1,6 @@
 # 安全与恢复
 
-[返回首页](README.md) · [运行与升级](docs/operations.md)
+[中文首页](README.zh-CN.md) · [English](README.md) · [运行与升级](docs/operations.md)
 
 SecureKeyAgent 仍在开发中，未经独立安全审计。请先用临时身份验证工作流程，并为重要数据和账号准备独立的恢复途径。
 

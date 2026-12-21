@@ -1,6 +1,6 @@
 # GnuPG
 
-[返回首页](../README.md) · [后台服务](operations.md) · [安全与恢复](../SECURITY.md)
+[中文首页](../README.zh-CN.md) · [English](../README.md) · [后台服务](operations.md) · [安全与恢复](../SECURITY.md)
 
 SecureKeyAgent 使用 `/opt/homebrew/bin` 下的 GnuPG 工具和独立的密钥环。GnuPG 执行私钥操作，Secure Enclave 保护解锁口令。签名和解密分别授权。请先使用一次性身份，不要覆盖已有的 `~/.gnupg`。
 

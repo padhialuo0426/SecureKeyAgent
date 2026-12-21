@@ -1,6 +1,6 @@
 # 运行、升级与恢复
 
-[返回首页](../README.md) · [SSH](ssh.md) · [GPG](gpg.md)
+[中文首页](../README.zh-CN.md) · [English](../README.md) · [SSH](ssh.md) · [GPG](gpg.md)
 
 ## 数据目录
 

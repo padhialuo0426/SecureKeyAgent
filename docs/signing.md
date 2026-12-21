@@ -1,6 +1,6 @@
 # 在 Secure Enclave 中签署文件
 
-[返回首页](../README.md) · [备份与恢复](../SECURITY.md)
+[中文首页](../README.zh-CN.md) · [English](../README.md) · [备份与恢复](../SECURITY.md)
 
 `keygen` 为当前数据目录创建一个 ML-DSA-87 签名身份，已有身份不会被覆盖。生成后妥善保留数据目录和公钥。这个身份不能导出私钥或迁移到另一台 Mac。
 

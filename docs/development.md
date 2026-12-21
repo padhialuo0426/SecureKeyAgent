@@ -1,6 +1,6 @@
 # 开发指南
 
-[返回首页](../README.md) · [安全边界](../SECURITY.md)
+[中文首页](../README.zh-CN.md) · [English](../README.md) · [安全边界](../SECURITY.md)
 
 ## 打开工程
 

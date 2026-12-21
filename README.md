@@ -1,22 +1,24 @@
 # SecureKeyAgent
 
-用 Touch ID、Apple Watch 或 Mac 登录密码批准 SSH 签名、GPG 签名与解密。你可以逐次确认，也可以让同一终端在固定时间内复用授权。
+**English** · [简体中文](README.zh-CN.md)
 
-SecureKeyAgent 用 Swift 编写，通过 macOS 钥匙串和 Secure Enclave 保护密钥。它还提供独立的 ML-DSA-87 文件签名工具。
+Approve SSH and Git signatures, GPG signatures, and GPG decryption on your Mac with Touch ID, Apple Watch, or your login password. You can approve each request individually or let commands in the same terminal reuse an approval for a fixed time.
 
-| 想做什么 | 从这里开始 | 私钥在哪里使用 |
+SecureKeyAgent is a Swift command-line tool that uses macOS Keychain and the Secure Enclave. It also supports standalone ML-DSA-87 file signatures.
+
+| What you want to do | Where to start | How the private key is used |
 |---|---|---|
-| 让 SSH 和 Git 使用已有密钥 | [导入 SSH 密钥](docs/ssh.md) | 钥匙串保存加密副本，OpenSSH 在内存中签名 |
-| 使用 GPG 签名或加密文件 | [配置 GnuPG](docs/gpg.md) | GnuPG 使用专用密钥环，Secure Enclave 保护解锁口令 |
-| 让签名私钥始终留在安全芯片里 | [硬件文件签名](docs/signing.md) | Secure Enclave 生成 ML-DSA-87 密钥对并签名 |
+| Use existing keys with SSH and Git | [Import an SSH key](docs/ssh.md) | Keychain stores an encrypted copy. OpenSSH signs in process memory. |
+| Sign or encrypt files with GPG | [Set up GnuPG](docs/gpg.md) | GnuPG uses a dedicated keyring. The Secure Enclave protects the secret used to unlock it. |
+| Keep a signing key inside the Secure Enclave | [Sign a file with hardware](docs/signing.md) | The Secure Enclave generates the ML-DSA-87 key pair and signs the file. |
 
-**导入不会删除原文件。** 使用正式密钥前，请先读[安全与恢复说明](SECURITY.md)。硬件文件签名采用独立格式，不能直接用作 SSH 登录密钥或 OpenPGP 签名。
+**Importing an SSH key leaves the original file in place.** Read the [security and recovery guide](SECURITY.md) before using production keys. Standalone hardware signatures use a separate format and cannot be used for SSH login or OpenPGP signing.
 
-## 安装
+## Install
 
-需要 Apple Silicon Mac、macOS 26 或更高版本，以及含相应 CryptoKit 接口的 Swift 工具链。建议使用 Xcode 27 或更新版本。SSH 使用系统 OpenSSH。只有 GPG 功能需要额外安装 [GnuPG](docs/gpg.md)。
+Use a Mac with Apple silicon, macOS 26 or later, and a Swift toolchain with the required CryptoKit APIs. Xcode 27 or later is recommended. SecureKeyAgent uses the system OpenSSH. Only the GPG features require a separate [GnuPG installation](docs/gpg.md).
 
-在新环境中执行以下命令。已有安装时，请先看[升级步骤](docs/operations.md)。
+For a fresh installation, run the following commands. If you already run an agent, follow the [upgrade instructions](docs/operations.md) first.
 
 ```sh
 git clone https://github.com/padhialuo0426/SecureKeyAgent.git
@@ -27,11 +29,11 @@ secure-key-agent security-status
 secure-key-agent probe
 ```
 
-`security-status` 检查签名、运行时保护和内存锁定。`probe` 用临时密钥确认无交互访问会被拒绝。两条命令都不需要正式密钥。安装不会改写 SSH 配置、替换现有 GPG 密钥环或自动加载后台服务。
+`security-status` checks code signing, runtime protections, and memory locking. `probe` uses temporary keys to confirm that the Secure Enclave denies unattended access. Neither command needs a production key. Installation leaves your SSH configuration and GPG keyring untouched. Background services are optional and start separately.
 
-## 第一次签名
+## Sign your first file
 
-下面的例子用独立的硬件密钥签署一个小文件。它会创建一个持久签名身份。已有身份时跳过第一条命令。
+This example creates a persistent hardware signing identity and signs a small file. Skip the first command if you already have a signing identity.
 
 ```sh
 secure-key-agent keygen
@@ -40,31 +42,35 @@ secure-key-agent sign message.txt message.sig
 secure-key-agent verify "$(secure-key-agent vault-path)/signing.pub" message.txt message.sig
 ```
 
-签名时按系统提示授权。看到 `Verified · ML-DSA-87` 即表示文件内容与签名匹配。收件人只需要文件、签名和经过核对的公钥。
+Approve the signing request when macOS prompts you. `Verified · ML-DSA-87` confirms that the signature matches the file and public key. A recipient can verify the signature with the file, the signature, and a public key they have independently authenticated.
 
-## 减少重复授权
+## Reuse an approval
 
-如果你在同一个终端里先执行 `git commit`，随后用同一把 SSH 密钥推送，可以让这两次签名共用一次授权。GPG 则为签名和解密分别计时。
+If you sign a Git commit and push with the same SSH key in the same terminal, you can approve both operations once. GPG keeps separate timers for signing and decryption.
 
-| 操作 | SSH | GPG |
+| Action | SSH | GPG |
 |---|---|---|
-| 查看时长 | `secure-key-agent ssh timeout` | `secure-key-agent gpg timeout` |
-| 设为 10 分钟 | `secure-key-agent ssh timeout 10` | `secure-key-agent gpg timeout 10` |
-| 立即撤销 | `secure-key-agent ssh lock` | `secure-key-agent gpg lock` |
+| Show the current duration | `secure-key-agent ssh timeout` | `secure-key-agent gpg timeout` |
+| Set a 10-minute window | `secure-key-agent ssh timeout 10` | `secure-key-agent gpg timeout 10` |
+| Revoke approvals immediately | `secure-key-agent ssh lock` | `secure-key-agent gpg lock` |
 
-可选 1、2、5、10、30 分钟。从首次批准开始计时，重复使用不延长时间。切换终端或密钥时需重新授权。同一终端的脚本也可能复用授权，运行不可信命令前请先撤销。SSH 私钥导出始终单独确认。
+Choose **1, 2, 5, 10, or 30 minutes**. The timer starts at the first approval. Later requests never extend it. A different terminal or key requires a new approval.
 
-限时授权需要启动对应的 [SSH](docs/ssh.md) 或 [GPG](docs/gpg.md) 代理。新安装未设置时逐次确认。
+Scripts in the same terminal can also use an active approval. Revoke it before running untrusted commands. Exporting an SSH private key always requires separate approval.
 
-## 文档
+Start the corresponding [SSH](docs/ssh.md) or [GPG](docs/gpg.md) agent to use this feature. Fresh installations prompt for each request until you set a duration.
 
-- [SSH 与 Git](docs/ssh.md) · 导入、签名、连接复用、导出与移除
-- [GnuPG](docs/gpg.md) · 专用密钥环、混合加密、按用途授权
-- [硬件文件签名](docs/signing.md) · 密钥生命周期、文件格式和验签
-- [安装与运行](docs/operations.md) · 启动项、更新与故障排查
-- [开发指南](docs/development.md) · 工程结构、Xcode 和测试命令
-- [安全与恢复](SECURITY.md) · 授权范围、备份限制和问题报告
+## Guides
 
-## 许可证
+The detailed guides are currently available in Simplified Chinese.
 
-Copyright 2026 Padhia Luo. 本项目使用 [Apache License 2.0](LICENSE)，版权声明见 [NOTICE](NOTICE)。macOS 系统组件、OpenSSH 和 GnuPG 由用户环境提供，各自的许可证仍然适用。
+- [SSH and Git](docs/ssh.md) · Import keys, sign commits, reuse connections, export and remove keys
+- [GnuPG](docs/gpg.md) · Set up a dedicated keyring, use hybrid encryption, and manage approvals
+- [Hardware file signing](docs/signing.md) · Manage signing identities and verify signatures
+- [Operations](docs/operations.md) · Configure login services, upgrade, and troubleshoot
+- [Development](docs/development.md) · Explore the Swift package, build in Xcode, and run tests
+- [Security and recovery](SECURITY.md) · Understand the protection boundaries, plan backups, and report issues
+
+## License
+
+Copyright 2026 Padhia Luo. SecureKeyAgent is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution. macOS components, OpenSSH, and GnuPG are supplied separately and retain their respective licenses.

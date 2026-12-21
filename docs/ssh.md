@@ -1,6 +1,6 @@
 # SSH 与 Git
 
-[返回首页](../README.md) · [登录后自动启动](operations.md) · [安全与恢复](../SECURITY.md)
+[中文首页](../README.zh-CN.md) · [English](../README.md) · [登录后自动启动](operations.md) · [安全与恢复](../SECURITY.md)
 
 ## 导入第一把密钥
 
