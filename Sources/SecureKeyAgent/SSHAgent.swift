@@ -79,10 +79,11 @@ enum SSHAgent {
       pub.starts(with: SSHFrame.field(Data(fields[0].utf8)))
     else { throw Failure("Invalid public key") }
     try lock("ssh") {
-      try listen { try SSHFrame.response($0, publicKey: pub, sign: sign) }
+      try listen { request, _ in try SSHFrame.response(request, publicKey: pub, sign: sign) }
     }
   }
-  static func listen(_ respond: (Data) throws -> Data) throws {
+  static func listen(prune: () -> Void = {}, _ respond: (Data, SigningPeer?) throws -> Data) throws
+  {
     handleShutdown()
     let server = try AgentSocket()
     var s = stat()
@@ -97,13 +98,15 @@ enum SSHAgent {
     try require(Darwin.listen(server.fd, 8) == 0, "Cannot listen")
     out("SSH_AUTH_SOCK=" + authSocket)
     while stopping == 0 {
+      prune()
       if try !server.readable() { continue }
       do {
         let client = try server.acceptClient()
+        let peer = SigningPeer(client)
         while stopping == 0 {
-          let request = try client.packet()
+          let request = try client.packet(idle: prune)
           let answer: Data
-          do { answer = try respond(request) } catch {
+          do { answer = try respond(request, peer) } catch {
             warn("SSH signing denied")
             answer = Data([5])
           }

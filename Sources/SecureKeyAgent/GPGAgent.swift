@@ -32,6 +32,13 @@ enum GPGAgent {
     try secureDirectory(vault)
     try regular(Passphrase.gpg.file)
     try initialize()
+    if GPGSettings.current() != nil {
+      // Never kill the launchd listener or silently autostart an unscoped agent.
+      try run(
+        binaryDir + "gpg", ["--no-options", "--no-autostart", "--homedir", gpgHome.path] + args,
+        interactive: true, limit: 0)
+      return
+    }
     try lock("gpg") {
       try stopAgent()
       do {

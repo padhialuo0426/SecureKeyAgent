@@ -12,6 +12,8 @@ let usage = """
   Import and encrypt existing OpenSSH keys · macOS Keychain
     secure-key-agent ssh import NAME PRIVATE_KEY_FILE
     secure-key-agent ssh list
+    secure-key-agent ssh timeout [1|2|5|10|30]    Minutes per terminal session and key
+    secure-key-agent ssh lock                     Revoke current signing approvals
     secure-key-agent ssh public NAME
     secure-key-agent ssh export NAME --output NEW_FILE  Restore original private key with macOS approval
     secure-key-agent ssh serve [NAME ...]
@@ -23,6 +25,9 @@ let usage = """
 
   GnuPG · dedicated keyring
     secure-key-agent gpg init
+    secure-key-agent gpg serve
+    secure-key-agent gpg timeout [1|2|5|10|30]
+    secure-key-agent gpg lock
     secure-key-agent gpg ARGS...
 
   Authorization · Touch ID, Apple Watch or Mac login password
@@ -69,6 +74,11 @@ func main(_ args: [String]) throws {
       URL(fileURLWithPath: args[1]), URL(fileURLWithPath: args[2]), URL(fileURLWithPath: args[3]))
   case "ssh" where args.count == 3 && args[1] == "generate": try SSHAgent.generate(args[2])
   case "ssh" where args == ["ssh", "serve-local"]: try SSHAgent.serve()
+  case "gpg" where args == ["gpg", "serve"]: try GPGProxy.serve(activated: false)
+  case "gpg" where args == ["gpg", "_launch"]: try GPGProxy.serve(activated: true)
+  case "gpg" where args == ["gpg", "lock"]: try GPGSettings.revoke()
+  case "gpg" where (2...3).contains(args.count) && args[1] == "timeout":
+    try GPGSettings.set(args.dropFirst(2).first)
   case "gpg" where args == ["gpg", "init"]: try GPGAgent.initialize()
   case "gpg" where args.count > 1: try GPGAgent.execute(Array(args.dropFirst()))
   case "ssh": try SSHImport.main(Array(args.dropFirst()))

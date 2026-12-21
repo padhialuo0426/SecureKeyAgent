@@ -86,7 +86,7 @@ final class AgentSocket {
     try require(getpeereid(client.fd, &uid, &gid) == 0 && uid == getuid(), "Invalid peer")
     return client
   }
-  private func readBytes(_ size: Int, timeout: Double) throws -> Data {
+  private func readBytes(_ size: Int, timeout: Double, idle: () -> Void) throws -> Data {
     var bytes = Data(count: size)
     let deadline = ProcessInfo.processInfo.systemUptime + timeout
     try bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
@@ -94,7 +94,10 @@ final class AgentSocket {
       while position < size {
         try require(
           stopping == 0 && ProcessInfo.processInfo.systemUptime < deadline, "Read timeout")
-        if try !readable() { continue }
+        if try !readable() {
+          idle()
+          continue
+        }
         let n = recv(fd, buffer.baseAddress!.advanced(by: position), size - position, 0)
         if n < 0 && errno == EINTR { continue }
         try require(n > 0, "Peer closed connection")
@@ -103,10 +106,10 @@ final class AgentSocket {
     }
     return bytes
   }
-  func packet(timeout: Double = 15) throws -> Data {
-    let size = try SSHFrame.length(readBytes(4, timeout: timeout))
+  func packet(timeout: Double = 15, idle: () -> Void = {}) throws -> Data {
+    let size = try SSHFrame.length(readBytes(4, timeout: timeout, idle: idle))
     try require((1...SSHFrame.maximum).contains(size), "Invalid agent frame")
-    return try readBytes(size, timeout: timeout)
+    return try readBytes(size, timeout: timeout, idle: idle)
   }
   func sendPacket(_ bytes: Data) throws {
     try SSHFrame.field(bytes).withUnsafeBytes { buffer in

@@ -51,7 +51,7 @@ struct SSHRecord: Codable, Equatable {
       ciphertext: bytes)
   }
   enum Purpose {
-    case sign
+    case sign(SigningAuthorization?)
     case export(String)
   }
   func withOpenedKey<T>(for purpose: Purpose, _ use: (UnsafeMutableRawBufferPointer) throws -> T)
@@ -60,11 +60,23 @@ struct SSHRecord: Codable, Equatable {
     try identity.validate()
     let reason: String
     switch purpose {
-    case .sign: reason = TouchIDPrompt.ssh(identity.name, identity.fingerprint).reason()
+    case .sign(let approval):
+      let base = TouchIDPrompt.ssh(identity.name, identity.fingerprint).reason()
+      if let approval {
+        let mins = approval.window.minutes
+        let duration = PromptLanguage.current.text(
+          "\(mins) min", "\(mins) 分钟", "\(mins) 分鐘", "\(mins) 分", "\(mins)분")
+        reason = base + " · SID \(approval.pid) · " + duration
+      } else {
+        reason = base
+      }
+
     case .export(let path):
       reason = TouchIDPrompt.export(identity.name, identity.fingerprint, path).reason()
     }
-    let secret = try wrapped.unlock(reason: reason, binding: identity.binding)
+    let approval: SigningAuthorization?
+    if case .sign(let session) = purpose { approval = session } else { approval = nil }
+    let secret = try wrapped.unlock(reason: reason, binding: identity.binding, approval: approval)
     return try LockedMemory.withOpened(ciphertext, using: secret, binding: identity.binding, use)
   }
 }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>local.SecureKeyAgent.gpg</string>
+<key>ProgramArguments</key><array>
+<string>@HOME@/.local/bin/secure-key-agent</string><string>gpg</string><string>_launch</string>
+</array>
+<key>LimitLoadToSessionType</key><string>Aqua</string>
+<key>KeepAlive</key><true/>
+<key>Sockets</key><dict><key>GPG</key><dict>
+<key>SockPathName</key><string>@HOME@/.local/share/secure-key-agent/gpg/S.gpg-agent</string>
+<key>SockPathMode</key><integer>384</integer>
+</dict></dict>
+</dict></plist>

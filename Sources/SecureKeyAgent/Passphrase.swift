@@ -6,9 +6,10 @@ import Foundation
 @_silgen_name("proc_pidpath") private func pidPath(
   _ pid: Int32, _ buf: UnsafeMutableRawPointer, _ size: UInt32
 ) -> Int32
-func parentPath() throws -> String {
+func parentPath() throws -> String { try processPath(getppid()) }
+func processPath(_ pid: pid_t) throws -> String {
   var buf = [CChar](repeating: 0, count: 4096)
-  try require(pidPath(getppid(), &buf, 4096) > 0, "Parent unavailable")
+  try require(pidPath(pid, &buf, 4096) > 0, "Parent unavailable")
   return String(
     decoding: buf.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self)
 }
@@ -36,7 +37,7 @@ enum Passphrase: String {
     #endif
     try JSONEncoder().encode(box).write(to: file, options: .withoutOverwriting)
   }
-  private func secret() throws -> SymmetricKey {
+  private func secret(approval: SigningAuthorization?, reason: String?) throws -> SymmetricKey {
     try regular(file)
     let box = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: file))
     #if INTEGRATION_FIXTURE
@@ -47,21 +48,25 @@ enum Passphrase: String {
       let raw = SymmetricKey(data: box.ct)
     #else
       let raw = try box.unlock(
-        reason: (self == .ssh ? TouchIDPrompt.legacySSH : .gpg).reason(), binding: binding)
+        reason: reason ?? (self == .ssh ? TouchIDPrompt.legacySSH : .gpg).reason(),
+        binding: binding, approval: approval)
     #endif
     // The v1 domain is part of the original key format. Renaming it changes the passphrase.
     return HKDF<SHA256>.deriveKey(
       inputKeyMaterial: raw, info: Data("TouchBridge/1/\(rawValue)".utf8), outputByteCount: 32)
   }
-  func emit() throws {
+  func emit(
+    to destination: Int32 = STDOUT_FILENO, approval: SigningAuthorization? = nil,
+    reason: String? = nil
+  ) throws {
     var s = stat()
     try require(
-      fstat(STDOUT_FILENO, &s) == 0 && [S_IFIFO, S_IFSOCK].contains(s.st_mode & S_IFMT),
+      fstat(destination, &s) == 0 && [S_IFIFO, S_IFSOCK].contains(s.st_mode & S_IFMT),
       "Expected a private pipe")
     let hex = Array("0123456789abcdef".utf8)
     let offset = self == .gpg ? 2 : 0
     try LockedMemory.withBytes(count: 65 + offset) { bytes in
-      let key = try secret()
+      let key = try secret(approval: approval, reason: reason)
       guard let ptr = bytes.baseAddress else { throw Failure("Buffer unavailable") }
       if offset == 2 {
         bytes[0] = 68
@@ -74,7 +79,7 @@ enum Passphrase: String {
         }
       }
       bytes[offset + 64] = 10
-      try require(write(STDOUT_FILENO, ptr, bytes.count) == bytes.count, "Helper pipe failed")
+      try require(write(destination, ptr, bytes.count) == bytes.count, "Helper pipe failed")
     }
   }
 }
@@ -92,7 +97,7 @@ func pinentry() throws {
     switch cmd {
     case "GETPIN":
       do {
-        try Passphrase.gpg.emit()
+        try GPGPinentry.request()
         out("OK")
       } catch { out("ERR 83886179 Canceled") }
       return

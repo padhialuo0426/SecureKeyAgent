@@ -46,11 +46,26 @@ func integration() throws {
   try run(
     "/usr/bin/swiftc",
     [
-      "-swift-version", "6", "-target", "arm64-apple-macos26.0", "-D", "INTEGRATION_FIXTURE", "-o",
+      "-lbsm", "-swift-version", "6", "-target", "arm64-apple-macos26.0", "-D",
+      "INTEGRATION_FIXTURE", "-o",
       app,
     ] + sources)
   try fm.createDirectory(at: vault, withIntermediateDirectories: false)
   try Data().write(to: allow)
+  let policy = vault.appendingPathComponent("ssh-timeout.json")
+  for value in ["1", "2", "5", "10", "30"] {
+    try run(app, ["ssh", "timeout", value])
+    let before = try Data(contentsOf: policy)
+    try run(app, ["ssh", "lock"])
+    guard try Data(contentsOf: policy) != before else { throw TestFailure("Revocation failed") }
+    let status = try run(app, ["ssh", "timeout"])
+    guard String(decoding: status, as: UTF8.self).contains(" " + value + " min ") else {
+      throw TestFailure("Interval changed")
+    }
+  }
+  for arg in ["0", "-1", "3", "11", "31", "5m"] {
+    try run(app, ["ssh", "timeout", arg], ok: false)
+  }
   for algorithm in ["mldsa44-ed25519", "ecdsa"] {
     try run(app, ["ssh", "generate", algorithm])
     try run(app, ["ssh", "generate", algorithm], ok: false)
@@ -112,6 +127,34 @@ func integration() throws {
     throw TestFailure("GPG socket remains")
   }
   print("PASS · GnuPG")
+  let gpgPolicy = vault.appendingPathComponent("gpg-timeout.json")
+  for n in ["1", "2", "5", "10", "30"] {
+    try run(app, ["gpg", "timeout", n])
+    let before = try Data(contentsOf: gpgPolicy)
+    try run(app, ["gpg", "lock"])
+    guard try Data(contentsOf: gpgPolicy) != before else {
+      throw TestFailure("GPG revocation failed")
+    }
+  }
+  try run(app, ["gpg", "timeout", "11"], ok: false)
+  let agent = try start(app, ["gpg", "serve"])
+  defer {
+    if agent.isRunning { kill(agent.processIdentifier, SIGTERM) }
+    agent.waitUntilExit()
+  }
+  for _ in 0..<300 {
+    if fm.fileExists(atPath: vault.appendingPathComponent("gpg/S.gpg-agent").path) { break }
+    usleep(10000)
+  }
+  guard try gpg(decrypt) == data else { throw TestFailure("Broker decrypt failed") }
+  try gpg(["--detach-sign", "-o", "test.sig", "message"])
+  try gpg(["--verify", "test.sig", "message"])
+  try fm.removeItem(at: allow)
+  try gpg(["-o", "refused.sig", "--detach-sign", "message"], ok: false)
+  guard try gpg(decrypt, ok: false).isEmpty else {
+    throw TestFailure("Broker permitted denied request")
+  }
+  print("PASS · GPG proxy")
 }
 do { try integration() } catch {
   print("FAIL", error)

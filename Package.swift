@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS("26.0")],
     products: [.executable(name: "secure-key-agent", targets: ["SecureKeyAgent"])],
     targets: [
-        .executableTarget(name: "SecureKeyAgent"),
+        .executableTarget(name: "SecureKeyAgent", linkerSettings: [.linkedLibrary("bsm")]),
         .testTarget(name: "SecureKeyAgentTests", dependencies: ["SecureKeyAgent"])
     ]
 )

@@ -123,42 +123,49 @@ enum SSHImport {
     }
   }
 
-  // The listener keeps only public identities. A single-use subprocess unlocks and signs.
-  static func worker(_ name: String) throws {
+  static func worker(_ args: [String]) throws {
     handleShutdown()
-    let record = try SSHKeychain.read(name)
+    let record = try SSHKeychain.read(args[1])
     let input = try AgentSocket(dup(STDIN_FILENO))
-    let request = try input.packet()
-    let response = try SSHFrame.route(request, keys: [record.identity]) { _, request in
-      try record.withOpenedKey(for: .sign) { bytes in
-        try withKey(bytes, wipeAfterWrite: true) { socket in
-          try socket.sendPacket(request)
-          let reply = try socket.packet()
-          try require(reply.first == 14, "OpenSSH signing failed")
-          return reply
+    var approval: SigningAuthorization?
+    if args.count == 4 {
+      guard let pid = pid_t(args[2]), pid > 1, let setting = SigningWindow.current(),
+        setting.revision.uuidString == args[3]
+      else { throw Failure("Stale signing policy") }
+      approval = SigningAuthorization(setting, pid: pid)
+    }
+    repeat {
+      let request: Data
+      do { request = try input.packet(timeout: 1900) } catch { return }
+      if let approval, approval.deadline.expired(at: .now) {
+        // Explicit expiry before touching the key. Never auto-retry a denied request.
+        try input.sendPacket(Data([255]))
+        return
+      }
+      let response = try SSHFrame.route(request, keys: [record.identity]) { _, request in
+        try record.withOpenedKey(for: .sign(approval)) { bytes in
+          if approval != nil { try input.sendPacket(Data([254])) }
+          return try withKey(bytes, wipeAfterWrite: true) { socket in
+            try socket.sendPacket(request)
+            let reply = try socket.packet()
+            try require(reply.first == 14, "OpenSSH signing failed")
+            return reply
+          }
         }
       }
-    }
-    try input.sendPacket(response)
-  }
-
-  static func sign(_ id: SSHIdentity, _ request: Data) throws -> Data {
-    var fds = [Int32](repeating: 0, count: 2)
-    try require(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0, "Worker channel unavailable")
-    let parent = try AgentSocket(fds[0])
-    let child = FileHandle(fileDescriptor: fds[1], closeOnDealloc: true)
-    let p = try ForegroundChild(
-      executable.path, ["ssh", "_sign", id.name], env: childEnv, input: child.fileDescriptor)
-    try child.close()
-    try parent.sendPacket(request)
-    let answer = try parent.packet(timeout: 180)
-    try p.wait(5)
-    try require(answer.first == 14, "Signature denied")
-    return answer
+      try input.sendPacket(response)
+    } while approval != nil && stopping == 0
   }
 
   static func main(_ args: [String]) throws {
     switch args.first {
+    case "session-id" where args.count == 1:
+      guard let session = TerminalSession.identify(getpid()) else { exit(1) }
+      out(session.tag)
+    case "_mux" where args.count == 3:
+      try ConnectionSharing.check(args[1], hash: args[2])
+    case "timeout" where args.count <= 2: try SigningWindow.configure(args.dropFirst().first)
+    case "lock" where args.count == 1: try SigningWindow.revoke()
     case "export" where args.count == 4 && args[2] == "--output":
       try SSHExport.export(name: args[1], path: args[3])
     case "import" where args.count == 3: try add(args[1], path: args[2])
@@ -179,11 +186,19 @@ enum SSHImport {
           !names.isEmpty && names.count <= 24 && Set(names).count == names.count,
           "Select 1–24 distinct identities")
         let keys = try names.map { try SSHKeychain.read($0).identity }
-        try SSHAgent.listen { request in try SSHFrame.route(request, keys: keys, sign: sign) }
+        let pool = SigningPool()
+        try SSHAgent.listen(prune: pool.prune) { request, peer in
+          if request.starts(with: ConnectionSharing.prefix) {
+            return try pool.mux(request, keys: keys, peer: peer)
+          }
+          return try SSHFrame.route(request, keys: keys) { id, packet in
+            try pool.sign(id, packet, peer: peer)
+          }
+        }
       }
-    case "_sign" where args.count == 2:
+    case "_sign" where args.count == 2 || args.count == 4:
       try ProcessSecurity.validateParent()
-      try worker(args[1])
+      try worker(args)
     default: throw Failure(usage)
     }
   }
