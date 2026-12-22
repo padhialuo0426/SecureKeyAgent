@@ -2,12 +2,12 @@
 import Darwin
 import Foundation
 
-final class AgentSocket {
+final class AgentSocket: @unchecked Sendable {
   let fd: Int32
   init(_ descriptor: Int32 = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)) throws {
     try require(descriptor >= 0, "Cannot create agent socket")
     fd = descriptor
-    _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+    try require(fcntl(fd, F_SETFD, FD_CLOEXEC) == 0, "Cannot protect socket descriptor")
     var tv = timeval(tv_sec: 5, tv_usec: 0)
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout.size(ofValue: tv)))
   }
@@ -70,12 +70,15 @@ final class AgentSocket {
     return try readBytes(size, timeout: timeout, idle: idle)
   }
   func sendPacket(_ bytes: Data) throws {
-    try SSHFrame.field(bytes).withUnsafeBytes { buffer in
+    let frame = SSHFrame.field(bytes)
+    let end = ContinuousClock.now.advanced(by: .seconds(5))
+    try frame.withUnsafeBytes { buffer in
       var position = 0
       while position < buffer.count {
+        try BoundedIO.wait(fd, event: Int16(POLLOUT), until: end)
         let n = Darwin.send(
-          fd, buffer.baseAddress!.advanced(by: position), buffer.count - position, 0)
-        if n < 0 && errno == EINTR { continue }
+          fd, buffer.baseAddress!.advanced(by: position), buffer.count - position, MSG_DONTWAIT)
+        if n < 0 && (errno == EINTR || errno == EAGAIN) { continue }
         try require(n > 0, "Socket write failed")
         position += n
       }

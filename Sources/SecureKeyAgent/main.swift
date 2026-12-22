@@ -57,6 +57,7 @@ func main(_ args: [String]) throws {
   if role == "askpass" { return try askpass() }
   if role == "pinentry" { return try pinentry() }
   switch args.first {
+  case "_private-agent" where args.count == 1: try PrivateAgent.activate()
   case "_verify-parent" where args.count == 1: try ProcessSecurity.validateParent()
   case "security-status" where args.count == 1: try ProcessSecurity.report()
   case "auth" where args == ["auth", "status"]: try OwnerAuthentication.status()

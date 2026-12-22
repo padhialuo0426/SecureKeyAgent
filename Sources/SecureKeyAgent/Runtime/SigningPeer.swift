@@ -4,16 +4,14 @@ import Foundation
 
 final class SigningPeer {
   let pid: pid_t
+  let identity: PeerIdentity
+  var isCurrent: Bool { alive && (try? identity.verifiedCode()) != nil && alive }
   let terminal: TerminalSession?
   private let queue: Int32
   init?(_ client: AgentSocket) {
-    var audit = audit_token_t()
-    var size = socklen_t(MemoryLayout.size(ofValue: audit))
-    guard getsockopt(client.fd, SOL_LOCAL, LOCAL_PEERTOKEN, &audit, &size) == 0,
-      size == MemoryLayout.size(ofValue: audit), audit_token_to_euid(audit) == geteuid(),
-      audit_token_to_pidversion(audit) != 0
-    else { return nil }
-    let id = audit_token_to_pid(audit)
+    guard let peer = try? PeerIdentity(client.fd) else { return nil }
+    identity = peer
+    let id = peer.pid
     guard id > 1 else { return nil }
     let q = kqueue()
     guard q >= 0 else { return nil }
@@ -37,7 +35,9 @@ final class SigningPeer {
     return !invalidated
   }
   var session: TerminalSession? {
-    guard let terminal, alive, TerminalSession.identify(pid) == terminal, alive else { return nil }
+    guard let terminal, isCurrent, TerminalSession.identify(pid) == terminal, alive else {
+      return nil
+    }
     return terminal
   }
   deinit { close(queue) }

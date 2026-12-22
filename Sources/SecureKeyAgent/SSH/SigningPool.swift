@@ -40,69 +40,82 @@ final class SigningWorker {
   }
 }
 
-final class SigningPool {
-  private var workers = [SigningScope: SigningWorker]()
-  private var current: SigningWindow?
-  private var masters = [SigningScope: Set<String>]()
-  private var pending = [SigningScope: Set<String>]()
-  private func drop(_ scope: SigningScope) {
-    workers.removeValue(forKey: scope)
-    for path in masters.removeValue(forKey: scope) ?? [] { ConnectionSharing.stopListening(path) }
+// Never repeat a denied operation. Only an explicit pre-signing expiry marker
+// permits a second attempt, and it must use a fresh worker.
+enum SigningRetry {
+  static func run(_ perform: (Int) throws -> Data) throws -> Data {
+    for attempt in 0..<2 {
+      let answer = try perform(attempt)
+      if answer == Data([255]) { continue }
+      try require(answer.first == 14, "Signing failed")
+      return answer
+    }
+    throw Failure("Fresh signing authorization expired")
   }
+}
+
+// A checked-out worker is not reachable by any other request. No IPC, user
+// interaction or process teardown is performed under the pool lock.
+final class SigningPool: @unchecked Sendable {
+  private let mutex = NSLock()
+  private var workers = [SigningScope: SigningWorker]()
+  private var busy = Set<SigningScope>()
+  private var current: SigningWindow?
   func prune() {
     let setting = SigningWindow.current()
+    var retired = [SigningWorker]()
+    mutex.lock()
     if current != setting {
-      for scope in Array(workers.keys) { drop(scope) }
-      pending.removeAll()
+      retired = Array(workers.values)
+      workers.removeAll()
       current = setting
     }
     for (scope, worker) in workers where !scope.session.alive || worker.deadline.expired(at: .now) {
-      drop(scope)
+      retired.append(worker)
+      workers.removeValue(forKey: scope)
     }
-    pending = pending.filter { $0.key.session.alive }
+    mutex.unlock()
+    if !retired.isEmpty {
+      let group = RetiredWorkers(retired)
+      DispatchQueue.global(qos: .utility).async { group.releaseAll() }
+    }
   }
-  func mux(_ request: Data, keys: [SSHIdentity], peer: SigningPeer?) throws -> Data {
-    prune()
-    let fields = String(decoding: request.dropFirst(ConnectionSharing.prefix.count), as: UTF8.self)
-      .split(separator: " ")
-    guard fields.count == 2, let session = peer?.session, current != nil,
-      let key = keys.first(where: { $0.name == fields[0] })
-    else { return Data([5]) }
-    let scope = SigningScope(session: session, key: key.blob)
-    let path = try ConnectionSharing.path(String(fields[1]), session: session)
-    if ConnectionSharing.isSocket(path) {
-      if workers[scope] != nil && masters[scope]?.contains(path) == true { return Data([6]) }
-      ConnectionSharing.stopListening(path)
-      guard !ConnectionSharing.isSocket(path) else { return Data([5]) }
-    }
-    guard pending.count < 64 && (pending[scope]?.count ?? 0) < 16 else { return Data([5]) }
-    pending[scope, default: []].insert(path)
-    return Data([6])
+  private final class RetiredWorkers: @unchecked Sendable {
+    var inactive: [SigningWorker]
+    init(_ workers: [SigningWorker]) { inactive = workers }
+    func releaseAll() { inactive.removeAll() }
   }
   func sign(_ id: SSHIdentity, _ request: Data, peer: SigningPeer?) throws -> Data {
     prune()
-    guard let session = peer?.session, let window = current else {
+    guard let session = peer?.session, let window = SigningWindow.current() else {
       return try SigningWorker(id).sign(request)
     }
     let scope = SigningScope(session: session, key: id.blob)
-    if workers[scope] == nil {
-      if workers.count >= 16, let first = workers.keys.first { drop(first) }
-      workers[scope] = try SigningWorker(id, session: session, window: window)
+    var prior = try mutex.withLock {
+      try require(current == window && busy.insert(scope).inserted, "Signing scope busy or changed")
+      return workers.removeValue(forKey: scope)
     }
-    guard let worker = workers[scope] else { throw Failure("Worker unavailable") }
-    do {
-      let result = try worker.sign(request)
-      if result == Data([255]) {
-        drop(scope)
-        return try sign(id, request, peer: peer)
+    defer { _ = mutex.withLock { busy.remove(scope) } }
+    return try SigningRetry.run { attempt in
+      try require(
+        peer?.session == session && SigningWindow.current() == window, "Approval scope changed")
+      let worker: SigningWorker
+      if attempt == 0, let prior, !prior.deadline.expired(at: .now) {
+        worker = prior
+      } else {
+        worker = try SigningWorker(id, session: session, window: window)
       }
-      if let paths = pending.removeValue(forKey: scope) {
-        masters[scope, default: []].formUnion(paths)
+      prior = nil
+      let answer = try worker.sign(request)
+      if answer == Data([255]) { return answer }
+      try require(
+        peer?.session == session && SigningWindow.current() == window
+          && !worker.deadline.expired(at: .now), "Approval no longer valid")
+      try mutex.withLock {
+        try require(current == window, "Approval revoked")
+        if workers.count < 16 { workers[scope] = worker }
       }
-      return result
-    } catch {
-      drop(scope)
-      throw error
+      return answer
     }
   }
 }

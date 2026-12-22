@@ -60,7 +60,7 @@ secure-key-agent verify "$(secure-key-agent vault-path)/signing.pub" message.txt
 
 ## 文档
 
-- [SSH 与 Git](docs/ssh.zh-CN.md) · 导入、签名、连接复用、导出与移除
+- [SSH 与 Git](docs/ssh.zh-CN.md) · 导入、签名、授权复用、导出与移除
 - [GnuPG](docs/gpg.zh-CN.md) · 专用密钥环、混合加密、按用途授权
 - [硬件文件签名](docs/signing.zh-CN.md) · 密钥生命周期、文件格式和验签
 - [安装与运行](docs/operations.zh-CN.md) · 启动项、更新与故障排查

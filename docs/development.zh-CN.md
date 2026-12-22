@@ -17,7 +17,7 @@ SwiftPM 使用一个可执行目标和一个单元测试目标。工程链接 ma
 | [main.swift](../Sources/SecureKeyAgent/main.swift) | 命令行路由、启动检查与助手入口 |
 | [Security](../Sources/SecureKeyAgent/Security/) | Secure Enclave、系统认证、消息本地化、口令派生、内存及进程保护 |
 | [Runtime](../Sources/SecureKeyAgent/Runtime/) | 套接字、进程、终端身份、共享计时与授权上下文 |
-| [SSH](../Sources/SecureKeyAgent/SSH/) | Agent 协议、签名、钥匙串条目、密钥导入导出与连接复用 |
+| [SSH](../Sources/SecureKeyAgent/SSH/) | Agent 协议、签名、钥匙串条目、密钥导入导出与隔离签名进程 |
 | [GPG](../Sources/SecureKeyAgent/GPG/) | GnuPG 后端、Assuan 请求、Pinentry 和授权复用 |
 | [LaunchAgents](../LaunchAgents/) | 用户登录服务模板 |
 | [Tests](../Tests/) | Swift Testing 单元测试和独立集成脚本 |
@@ -31,7 +31,8 @@ SwiftPM 使用一个可执行目标和一个单元测试目标。工程链接 ma
 | `make test` | 依次执行上述两组测试 |
 | `make release` | 构建启用 Hardened Runtime 的签名副本并自检，不改动安装版 |
 | `make install` | 严格检查签名，原子替换安装文件并自检 |
-| `make keychain` | 使用已安装程序的独立副本与临时身份，写入并清理真实钥匙串测试条目 |
+| `make keychain` | 使用独立的签名候选构建与临时身份，写入并清理真实钥匙串测试条目，不安装程序 |
+| `make test-auth` | 交互测试，使用临时身份与独立套接字。批准首次签名，观察重复签名是否复用授权，再撤销并取消下一次认证 |
 
 集成脚本递归收集 Swift 源码，临时编译时才定义 `INTEGRATION_FIXTURE`。不要对正式构建开启此标志。回归测试包含主动拒绝的请求，以退出状态判断结果。命令行集成测试还需要系统支持 ML-DSA-44 + Ed25519，以及带 GnuPG 混合加密支持的 Homebrew 安装。
 

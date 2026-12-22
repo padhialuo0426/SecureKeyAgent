@@ -67,7 +67,7 @@ ssh-keygen -Y sign -f demo.pub -n local-test message.txt
 ssh-keygen -Y verify -f allowed_signers -I test -n local-test -s message.txt.sig < message.txt
 ```
 
-## Reuse approvals and connections
+## Reuse approvals
 
 ```sh
 secure-key-agent ssh timeout 10
@@ -81,30 +81,11 @@ Different processes in one terminal can share an approval. A new terminal, an en
 
 Changing the duration, running `ssh lock`, or restarting the agent clears approvals. Locking leaves existing remote sessions open. Scripts in the same terminal can also use the approval. Keep agent forwarding disabled.
 
-### Optional SSH connection sharing
+### Connection sharing and expiry
 
-Enable connection sharing only for selected hosts. First add this block to your interactive zsh startup file, then open a new terminal.
+SecureKeyAgent no longer enables OpenSSH ControlMaster. The legacy `ssh _mux` check always declines. Remove any old `Match exec` rules that enabled sharing and no longer needed `SKA_SESSION` setup when upgrading. If you have other multiplexing rules, disable them for protected hosts and check `ssh -G HOST`. A preexisting master can still carry traffic without a new signing request. Stop such listeners separately if necessary. A fixed approval window limits signing requests, not remote sessions.
 
-```sh
-if [[ -o interactive && -x "$HOME/.local/bin/secure-key-agent" ]]; then
-  if SKA_SESSION=$("$HOME/.local/bin/secure-key-agent" ssh session-id 2>/dev/null); then
-    export SKA_SESSION
-  else
-    unset SKA_SESSION
-  fi
-fi
-```
-
-Append the rule below to your SSH configuration. Replace `example-host` with an existing host alias and check that the host uses the public key for `demo`.
-
-```sshconfig
-Match originalhost example-host exec "~/.local/bin/secure-key-agent ssh _mux demo %C"
-    ControlMaster auto
-    ControlPath ~/.ssh/cm/${SKA_SESSION}-%C
-    ControlPersist 10m
-```
-
-`ControlPersist` measures idle time. The agent also checks the terminal session and approval deadline. When the approval expires, it asks the master connection to stop accepting new sessions. The environment variable only selects a socket path. Malicious software running as the same user could still access the control socket directly.
+The local signer requires system OpenSSH with support for socket activation. It disconnects the temporary listener names before supplying key material. If isolation or sender verification fails, the operation stops. No alternative signer with a public listener is started.
 
 ## Export or remove a key
 

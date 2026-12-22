@@ -35,7 +35,7 @@ secure-key-agent gpg timeout 10
 secure-key-agent gpg serve
 ```
 
-Once you set an approval window, the wrapper expects the proxy to be running. Choose either a foreground process or a [launchd service](operations.md). If a native gpg-agent is already listening in the dedicated directory, finish all related operations, run `GNUPGHOME="$(secure-key-agent vault-path)/gpg" gpgconf --kill gpg-agent`, then start the proxy.
+The CLI starts a temporary broker if no socket exists. Run a persistent proxy to reuse approvals between commands. Standalone Pinentry cannot release the keyring passphrase without a classified broker transaction. Choose either a foreground process or a [launchd service](operations.md). If a native gpg-agent is already listening in the dedicated directory, finish all related operations, run `GNUPGHOME="$(secure-key-agent vault-path)/gpg" gpgconf --kill gpg-agent`, then start the proxy.
 
 Check the proxy from a second terminal. The environment variable below applies only inside the subshell.
 
@@ -63,4 +63,4 @@ The proxy checks the controlling terminal of the local Homebrew GPG process. It 
 
 Each connection gets its own native `gpg-agent --server` backend. GnuPG’s cross-terminal passphrase cache stays disabled. Only successful operations can retain a system authentication context. Unidentified callers, clients without a controlling terminal, and other operations such as private key export cannot reuse an approval.
 
-The proxy serves only the standard OpenPGP socket. Keep generic password requests, symmetric-only encryption, and external identities with different passphrases in a separate keyring. The proxy does not supply the dedicated passphrase to `GET_PASSPHRASE` or provide GnuPG’s SSH, extra, or browser sockets. Pass only trusted arguments to GPG.
+The proxy serves only the standard OpenPGP socket. Keep generic password requests, symmetric-only encryption, and external identities with different passphrases in a separate keyring. The proxy does not supply the dedicated passphrase to `GET_PASSPHRASE` or provide GnuPG’s SSH, extra, or browser sockets. The wrapper rejects overrides of managed options such as `--homedir` and external agent selection. Pass only trusted arguments to GPG. After upgrading Homebrew GnuPG, verify the installation and restart the proxy.

@@ -45,27 +45,14 @@ enum SSHAgent {
   // One OpenSSH worker per operation. No persistent decrypted identity in the listener.
   static func sign(_ request: Data) throws -> Data {
     try encrypted(identity)
-    let staging = URL(fileURLWithPath: "/tmp/ska-" + UUID().uuidString)
-    try secureDirectory(staging)
-    defer { try? fm.removeItem(at: staging) }
-    let path = staging.appendingPathComponent("s").path
-    let worker = try process("/usr/bin/ssh-agent", ["-D", "-a", path, "-t", "20"], quiet: true)
-    defer { stop(worker) }
-    for _ in 0..<200 {
-      if fm.fileExists(atPath: path) { break }
-      try require(worker.isRunning && stopping == 0, "Agent worker unavailable")
-      usleep(10000)
+    return try SSHImport.withFile(identity) { bytes in
+      try PrivateAgent.withKey(bytes, wipeAfterWrite: true, local: true) { socket in
+        try socket.sendPacket(request)
+        let response = try socket.packet()
+        try require(response.first == 14, "Invalid worker response")
+        return response
+      }
     }
-    let socket = try AgentSocket()
-    try socket.attach(path, listening: false)
-    var env = childEnv
-    env["SSH_AUTH_SOCK"] = path
-    try run("/usr/bin/ssh-add", ["-q", identity.path], env: env, limit: 90)
-    try require(unlink(path) == 0, "Cannot detach agent socket")
-    try socket.sendPacket(request)
-    let response = try socket.packet()
-    try require(response.first == 14, "Invalid worker response")
-    return response
   }
   static func serve() throws {
     try secureDirectory(vault)
@@ -83,8 +70,9 @@ enum SSHAgent {
       try listen { request, _ in try SSHFrame.response(request, publicKey: pub, sign: sign) }
     }
   }
-  static func listen(prune: () -> Void = {}, _ respond: (Data, SigningPeer?) throws -> Data) throws
-  {
+  static func listen(
+    prune: () -> Void = {}, _ respond: @escaping @Sendable (Data, SigningPeer?) throws -> Data
+  ) throws {
     handleShutdown()
     let server = try AgentSocket()
     var s = stat()
@@ -98,22 +86,25 @@ enum SSHAgent {
     defer { unlink(authSocket) }
     try require(Darwin.listen(server.fd, 8) == 0, "Cannot listen")
     out("SSH_AUTH_SOCK=" + authSocket)
+    let slots = DispatchSemaphore(value: 16)
     while stopping == 0 {
       prune()
       if try !server.readable() { continue }
-      do {
-        let client = try server.acceptClient()
+      guard let client = try? server.acceptClient(), slots.wait(timeout: .now()) == .success else {
+        continue
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        defer { slots.signal() }
         let peer = SigningPeer(client)
-        while stopping == 0 {
-          let request = try client.packet(idle: prune)
-          let answer: Data
-          do { answer = try respond(request, peer) } catch {
-            warn("SSH signing denied")
-            answer = Data([5])
+        do {
+          while stopping == 0 {
+            let request = try client.packet()
+            let result: Data
+            do { result = try respond(request, peer) } catch { result = Data([5]) }
+            try client.sendPacket(result)
           }
-          try client.sendPacket(answer)
-        }
-      } catch { continue }
+        } catch { return }
+      }
     }
   }
 }

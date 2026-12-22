@@ -8,71 +8,169 @@ struct GPGOperation: Hashable {
   let grips: [String]
 }
 
-// Parse only the control fields needed for authorization. Never infer a purpose
-// from SETKEYDESC, PINENTRY_USER_DATA, ttyname, or a client-provided PID.
+// A frame is forwarded only after validation. No command pipelining, partial
+// lines or speculative state changes. Authorization belongs to the one active
+// command and is committed only on its matching final OK.
 struct GPGRequest {
+  enum Action: String {
+    case generate = "GENKEY"
+    case exportKey = "EXPORT_KEY"
+    case importKey = "IMPORT_KEY"
+    case change = "PASSWD"
+    case sign = "PKSIGN"
+    case decrypt = "PKDECRYPT"
+    var reason: String {
+      let text = PromptLanguage.current.text
+      switch self {
+      case .generate:
+        return text("create a GPG key", "生成 GPG 密钥", "產生 GPG 金鑰", "GPG 鍵を作成", "GPG 키 생성")
+      case .exportKey:
+        return text(
+          "export a GPG private key", "导出 GPG 私钥", "匯出 GPG 私鑰", "GPG 秘密鍵を書き出す", "GPG 개인 키 내보내기")
+      case .importKey:
+        return text(
+          "import a GPG private key", "导入 GPG 私钥", "匯入 GPG 私鑰", "GPG 秘密鍵を読み込む", "GPG 개인 키 가져오기")
+      case .change:
+        return text(
+          "change GPG key protection", "更改 GPG 密钥保护", "變更 GPG 金鑰保護", "GPG 鍵の保護を変更", "GPG 키 보호 변경")
+      case .sign: return text("sign with GPG", "使用 GPG 签名", "使用 GPG 簽署", "GPG で署名", "GPG 서명")
+      case .decrypt: return text("decrypt with GPG", "使用 GPG 解密", "使用 GPG 解密", "GPG で復号", "GPG 복호화")
+      }
+    }
+  }
+  private enum Phase { case greeting, idle, active, inquiry, failed }
+  private var phase: Phase = .greeting
   private var selected: [String] = []
   private var candidate: [String]?
-  private var waiting = false
-  private var inquiry = false
-  private var safe = true
   private(set) var operation: GPGOperation?
-  private(set) var passwordRequest = false
-
-  mutating func command(_ bytes: Data) {
-    if bytes.first == 35 || bytes.isEmpty { return }
-    if inquiry && (bytes.starts(with: [68, 32]) || bytes == Data("D".utf8)) { return }
-    let verb = String(decoding: bytes.prefix(32).prefix(while: { $0 != 32 }), as: UTF8.self)
-      .uppercased()
-    if inquiry && ["END", "CAN"].contains(verb) {
-      inquiry = false
-      return
-    }
-    if waiting { safe = false }
-    waiting = true
+  private var active: Action?
+  var permittedAction: Action? { phase == .active ? active : nil }
+  private mutating func reject() throws -> Never {
+    phase = .failed
+    active = nil
     operation = nil
+    selected = []
     candidate = nil
-    passwordRequest = verb == "GET_PASSPHRASE"
-    guard safe else { return }
-    switch verb {
-    case "SETKEY", "SIGKEY":
-      let old = selected
-      selected = []
-      guard bytes.count < 100 else { return }
-      let words = String(decoding: bytes, as: UTF8.self).split(separator: " ").map(String.init)
-      guard let grip = words.last, grip.utf8.count == 40,
-        grip.utf8.allSatisfy({
+    throw Failure("Invalid Assuan sequence")
+  }
+  private static func grip(_ s: Substring) -> String? {
+    guard
+      s.utf8.count == 40
+        && s.utf8.allSatisfy({
           (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
         })
-      else { return }
-      if words.count == 2 { candidate = [grip.uppercased()] }
-      if words.count == 3 && words[1] == "--another" && old.count == 1 {
-        candidate = old + [grip.uppercased()]
+    else { return nil }
+    return s.uppercased()
+  }
+  mutating func command(_ bytes: Data) throws {
+    if phase == .inquiry && bytes.starts(with: [68, 32]) { return }
+    guard phase != .failed && !bytes.contains(0) && !bytes.contains(13) && !bytes.contains(10)
+    else { try reject() }
+    if bytes.isEmpty || bytes.first == 35 { return }
+    if phase == .inquiry {
+      if bytes == Data("D".utf8) { return }
+      if bytes == Data("END".utf8) || bytes == Data("CAN".utf8) {
+        if bytes.first == 67 {
+          active = nil
+          operation = nil
+        }
+        phase = .active
+        return
+      }
+      try reject()
+    }
+    guard phase == .idle, let text = String(data: bytes, encoding: .utf8),
+      let first = text.split(separator: " ", maxSplits: 1).first,
+      !first.isEmpty, first.utf8.count <= 48, bytes.first != 32,
+      first.utf8.allSatisfy({
+        (65...90).contains($0) || (48...57).contains($0) || $0 == 95 || $0 == 45
+      })
+    else { try reject() }
+    let verb = String(first)
+    let words = text.split(separator: " ")
+    phase = .active
+    operation = nil
+    candidate = nil
+    active = Action(rawValue: verb)
+    switch verb {
+    case "SETKEY", "SIGKEY":
+      let previous = selected
+      selected = []
+      guard let grip = Self.grip(words.last!) else { try reject() }
+      if words.count == 2 {
+        candidate = [grip]
+      } else if words.count == 3 && words[1] == "--another" && previous.count == 1
+        && previous[0] != grip
+      {
+        candidate = previous + [grip]
+      } else {
+        try reject()
       }
     case "SETHASH", "SETKEYDESC": break
     case "PKSIGN", "PKDECRYPT":
-      defer { selected = [] }
-      guard !selected.isEmpty else { return }
+      guard !selected.isEmpty else { try reject() }
       operation = GPGOperation(purpose: verb == "PKSIGN" ? .sign : .decrypt, grips: selected)
+      selected = []
+    case "GET_PASSPHRASE", "PRESET_PASSPHRASE", "RELOADAGENT", "KILLAGENT":
+      try reject()
     default: selected = []
     }
   }
-  // Return true/false only for a final reply.
-  mutating func reply(_ line: Data) -> Bool? {
-    if line.starts(with: Data("INQUIRE ".utf8)) {
-      inquiry = true
+
+  mutating func reply(_ line: Data) throws -> Bool? {
+    if phase == .active && line.starts(with: [68, 32]) { return nil }
+    guard phase != .failed && !line.contains(0) && !line.contains(13) && !line.contains(10) else {
+      try reject()
+    }
+    if line.isEmpty || line.first == 35 { return nil }
+    let ok = line == Data("OK".utf8) || line.starts(with: Data("OK ".utf8))
+    if phase == .greeting {
+      guard ok else { try reject() }
+      phase = .idle
       return nil
     }
-    let ok = line == Data("OK".utf8) || line.starts(with: Data("OK ".utf8))
-    guard ok || line.starts(with: Data("ERR ".utf8)) else { return nil }
+    guard phase == .active else { try reject() }
+    if line.starts(with: Data("INQUIRE ".utf8)) {
+      phase = .inquiry
+      return nil
+    }
+    if line.starts(with: [83, 32]) || line == Data("D".utf8) {
+      return nil
+    }
+    guard ok || line.starts(with: Data("ERR ".utf8)) else { try reject() }
     if ok, let candidate { selected = candidate }
     if !ok { selected = [] }
     candidate = nil
+    active = nil
     operation = nil
-    waiting = false
-    inquiry = false
-    passwordRequest = false
+    phase = .idle
     return ok
+  }
+}
+
+struct AssuanLines {
+  private var partial = Data()
+  private var start: ContinuousClock.Instant?
+  func check(at now: ContinuousClock.Instant = .now) throws {
+    if let start { try require(now < start.advanced(by: .seconds(10)), "Assuan frame timeout") }
+  }
+  mutating func feed(_ bytes: UnsafeRawBufferPointer, handle: (Data) throws -> Void) throws {
+    try check()
+    for b in bytes {
+      if start == nil { start = .now }
+      if b == 10 {
+        start = nil
+        if partial.last == 13 { partial.removeLast() }
+        defer {
+          partial.resetBytes(in: 0..<partial.count)
+          partial.removeAll(keepingCapacity: true)
+        }
+        try handle(partial)
+      } else {
+        try require(partial.count < 1000, "Invalid Assuan line")
+        partial.append(b)
+      }
+    }
   }
 }
 
@@ -83,13 +181,7 @@ struct GPGScope: Hashable {
 
 enum GPGSettings {
   static let file = vault.appendingPathComponent("gpg-timeout.json")
-  static func current() -> SigningWindow? {
-    guard (try? regular(file)) != nil, let bytes = try? Data(contentsOf: file),
-      let setting = try? JSONDecoder().decode(SigningWindow.self, from: bytes),
-      SigningWindow.choices.contains(setting.minutes)
-    else { return nil }
-    return setting
-  }
+  static func current() -> SigningWindow? { SigningWindow.current(at: file) }
   static func set(_ value: String?) throws {
     if let value {
       guard let minutes = Int(value), String(minutes) == value else {
@@ -97,7 +189,7 @@ enum GPGSettings {
       }
       let setting = try SigningWindow(minutes: minutes)
       try secureDirectory(vault)
-      try JSONEncoder().encode(setting).write(to: file, options: .atomic)
+      try PolicyFile.write(setting, to: file)
     }
     if let setting = current() {
       out("GPG: \(setting.minutes) min per terminal, key and operation, fixed window")

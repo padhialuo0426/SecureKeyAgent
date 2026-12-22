@@ -7,32 +7,34 @@ import Testing
 private let grip1 = String(repeating: "A", count: 40)
 private let grip2 = String(repeating: "B", count: 40)
 private func command(_ s: String) -> Data { Data(s.utf8) }
-private func accept(_ s: String, _ state: inout GPGRequest) {
-  state.command(command(s))
-  _ = state.reply(command("OK"))
+private func accept(_ s: String, _ state: inout GPGRequest) throws {
+  try state.command(command(s))
+  _ = try state.reply(command("OK"))
 }
-@Test func classifyCompoundDecryption() {
+@Test func classifyCompoundDecryption() throws {
   var state = GPGRequest()
-  accept("SETKEY " + grip1, &state)
-  accept("SETKEY --another " + grip2, &state)
-  accept("SETKEYDESC arbitrary", &state)
-  state.command(command("PKDECRYPT --kem=PQC-PGP"))
+  _ = try state.reply(command("OK ready"))
+  try accept("SETKEY " + grip1, &state)
+  try accept("SETKEY --another " + grip2, &state)
+  try accept("SETKEYDESC arbitrary", &state)
+  try state.command(command("PKDECRYPT --kem=PQC-PGP"))
   let expected = GPGOperation(purpose: .decrypt, grips: [grip1, grip2])
   #expect(state.operation == expected)
-  _ = state.reply(command("INQUIRE CIPHERTEXT"))
-  state.command(command("D data"))
-  state.command(command("END"))
+  _ = try state.reply(command("INQUIRE CIPHERTEXT"))
+  try state.command(command("D data"))
+  try state.command(command("END"))
   #expect(state.operation == expected)
-  #expect(state.reply(command("OK")) == true)
+  #expect(try state.reply(command("OK")) == true)
   #expect(state.operation == nil)
 }
-@Test func classifySigningAndIsolation() {
+@Test func classifySigningAndIsolation() throws {
   var state = GPGRequest()
-  accept("SIGKEY " + grip1.lowercased(), &state)
-  accept("SETHASH 10 1234", &state)
-  state.command(command("PKSIGN"))
+  _ = try state.reply(command("OK ready"))
+  try accept("SIGKEY " + grip1.lowercased(), &state)
+  try accept("SETHASH 10 1234", &state)
+  try state.command(command("PKSIGN"))
   #expect(state.operation == GPGOperation(purpose: .sign, grips: [grip1]))
-  #expect(state.reply(command("ERR 1")) == false)
+  #expect(try state.reply(command("ERR 1")) == false)
   #expect(state.operation == nil)
   let a = TerminalSession(uid: 501, sid: 10, tty: 11, seconds: 300, micros: 20)
   let b = TerminalSession(uid: 501, sid: 11, tty: 12, seconds: 400, micros: 20)
@@ -42,21 +44,55 @@ private func accept(_ s: String, _ state: inout GPGRequest) {
   #expect(s != GPGScope(terminal: a, operation: .init(purpose: .decrypt, grips: [grip1])))
   #expect(s != GPGScope(terminal: a, operation: .init(purpose: .sign, grips: [grip2])))
 }
-@Test func neverReuseForOtherActions() {
-  for action in [
-    "EXPORT_KEY " + grip1, "PASSWD " + grip1, "GENKEY", "GET_PASSPHRASE --data X X X X", "RESET",
-  ] {
+@Test func neverReuseForOtherActions() throws {
+  for action in ["EXPORT_KEY " + grip1, "PASSWD " + grip1, "GENKEY", "RESET", "OTHER"] {
     var state = GPGRequest()
-    accept("SIGKEY " + grip1, &state)
-    state.command(command(action))
+    _ = try state.reply(command("OK"))
+    try accept("SIGKEY " + grip1, &state)
+    try state.command(command(action))
     #expect(state.operation == nil)
-    _ = state.reply(command("OK"))
-    state.command(command("PKSIGN"))
-    #expect(state.operation == nil)
+    _ = try state.reply(command("OK"))
+    #expect(state.permittedAction == nil)
+    #expect(throws: Failure.self) { try state.command(command("PKSIGN")) }
   }
+}
+@Test func requireAcknowledgedSelection() throws {
   var state = GPGRequest()
-  state.command(command("SIGKEY " + grip1))
-  _ = state.reply(command("ERR 1"))
-  state.command(command("PKSIGN"))
+  _ = try state.reply(command("OK"))
+  try state.command(command("SIGKEY " + grip1))
+  _ = try state.reply(command("ERR 1"))
+  #expect(throws: Failure.self) { try state.command(command("PKSIGN")) }
   #expect(state.operation == nil)
+}
+@Test func oneCommandAtATime() throws {
+  var state = GPGRequest()
+  _ = try state.reply(command("OK"))
+  try accept("SIGKEY " + grip1, &state)
+  try state.command(command("PKSIGN"))
+  #expect(state.permittedAction == .sign)
+  #expect(throws: Failure.self) { try state.command(command("RESET")) }
+  #expect(state.permittedAction == nil)
+  #expect(throws: Failure.self) { try state.reply(command("OK")) }
+}
+@Test func onlyClassifiedTransactionsCanPrompt() throws {
+  var state = GPGRequest()
+  #expect(state.permittedAction == nil)
+  _ = try state.reply(command("OK"))
+  try state.command(command("GETINFO version"))
+  #expect(state.permittedAction == nil)
+  _ = try state.reply(command("OK"))
+  #expect(throws: Failure.self) { try state.command(command("GET_PASSPHRASE")) }
+  #expect(state.permittedAction == nil)
+}
+@Test func lineBoundariesAndBinaryData() throws {
+  var framer = AssuanLines()
+  var lines = [Data]()
+  func feed(_ data: Data) throws {
+    try data.withUnsafeBytes { try framer.feed($0) { lines.append($0) } }
+  }
+  try feed(Data("O".utf8))
+  #expect(lines.isEmpty)
+  try feed(Data([75, 13, 10, 68, 32, 0, 1, 10]))
+  #expect(lines == [command("OK"), Data([68, 32, 0, 1])])
+  #expect(throws: Failure.self) { try feed(Data(repeating: 1, count: 1001)) }
 }

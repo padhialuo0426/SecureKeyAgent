@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import CryptoKit
-// Run from the project root after installing the release build. No Touch ID required.
+// Run from the project root after make release. No Touch ID required.
 import Darwin
 import Foundation
 
@@ -12,9 +12,9 @@ func test() throws {
   try fm.createDirectory(at: temp, withIntermediateDirectories: false)
   defer { try? fm.removeItem(at: temp) }
   let binary = temp.appendingPathComponent("secure-key-agent")
-  try fm.copyItem(
-    at: fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/secure-key-agent"),
-    to: binary)
+  let vault = temp.appendingPathComponent("vault")
+  let candidate = fm.currentDirectoryPath + "/.build/signed/secure-key-agent"
+  try fm.copyItem(at: URL(fileURLWithPath: candidate), to: binary)
   @discardableResult func call(_ args: [String], bin: URL = binary, ok: Bool = true) throws
     -> String
   {
@@ -24,6 +24,10 @@ func test() throws {
     child.executableURL = bin
     child.arguments = args
     child.standardOutput = pipe
+    var env = ProcessInfo.processInfo.environment
+    env["SSH_AUTH_SOCK"] = vault.appendingPathComponent("agent.sock").path
+    env.removeValue(forKey: "SSH_AGENT_PID")
+    child.environment = env
     child.standardInput = FileHandle.nullDevice
     try child.run()
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -65,6 +69,46 @@ func test() throws {
   }
   guard try call(["ssh", "list"]).split(separator: "\n").count == 2 else {
     throw Failed(step: "count")
+  }
+  if CommandLine.arguments.contains("--interactive") {
+    guard isatty(STDIN_FILENO) == 1 else { throw Failed(step: "Interactive terminal required") }
+    try call(["ssh", "timeout", "10"])
+    let server = Process()
+    server.executableURL = binary
+    server.arguments = ["ssh", "serve", "ecdsa"]
+    server.standardOutput = FileHandle.nullDevice
+    try server.run()
+    do {
+      defer {
+        if server.isRunning { server.terminate() }
+        server.waitUntilExit()
+      }
+      let socket = vault.appendingPathComponent("agent.sock")
+      for _ in 0..<200 {
+        if fm.fileExists(atPath: socket.path) { break }
+        usleep(20000)
+      }
+      guard server.isRunning && fm.fileExists(atPath: socket.path) else {
+        throw Failed(step: "Temporary agent unavailable")
+      }
+      let client = URL(fileURLWithPath: "/usr/bin/ssh-add")
+      let sign = ["-T", "ecdsa.pub"]
+      print("Approve one temporary ECDSA signature. The second request should not prompt.")
+      try call(sign, bin: client)
+      try call(sign, bin: client)
+      print(
+        "Both signatures verified. Press Return to revoke the grant and start the cancellation test."
+      )
+      guard readLine() != nil else { throw Failed(step: "Missing user confirmation") }
+      try call(["ssh", "lock"])
+      print("Cancel the next request to verify revocation.")
+      guard server.isRunning && fm.fileExists(atPath: socket.path) else {
+        throw Failed(step: "Agent stopped before negative test")
+      }
+      try call(sign, bin: client, ok: false)
+      try call(["-l"], bin: client)
+      print("PASS · signed twice and refused after revocation. Confirm the prompt count manually.")
+    }
   }
   for (name, fp) in pending {
     try call(["ssh", "remove", name, fp])

@@ -8,11 +8,12 @@ struct ProcessSecurity {
   let hardened: Bool
   let adHoc: Bool
 
-  static func inspect(pid: pid_t? = nil) throws -> ProcessSecurity {
+  static func inspect(pid: pid_t? = nil, audit: Data? = nil) throws -> ProcessSecurity {
     let flags = SecCSFlags(rawValue: 0)
     var guest: SecCode?
     if let pid {
-      let attrs = [kSecGuestAttributePid as String: NSNumber(value: pid)]
+      var attrs: [String: Any] = [kSecGuestAttributePid as String: NSNumber(value: pid)]
+      if let audit { attrs = [kSecGuestAttributeAudit as String: audit] }
       try require(
         SecCodeCopyGuestWithAttributes(nil, attrs as CFDictionary, flags, &guest) == errSecSuccess,
         "Cannot identify caller")
@@ -39,7 +40,10 @@ struct ProcessSecurity {
 
   static func validateParent() throws {
     let parent = getppid()
-    try require(parent > 1 && (try parentPath()) == executable.path, "Invalid worker caller")
+    try require(
+      parent > 1
+        && URL(fileURLWithPath: try parentPath()).resolvingSymlinksInPath().path == executable.path,
+      "Invalid worker caller")
     let caller = try inspect(pid: parent)
     let worker = try inspect()
     try require(

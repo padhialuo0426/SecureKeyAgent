@@ -5,7 +5,7 @@ BIN := secure-key-agent
 DEST := $(HOME)/.local/bin
 STAGE := .build/signed/$(BIN)
 
-.PHONY: release install test unit integration keychain
+.PHONY: release install test unit integration keychain test-auth
 release:
 	swift build -c release
 	mkdir -p .build/signed
@@ -33,5 +33,8 @@ unit:
 integration:
 	swift Tests/Integration.swift
 
-keychain:
+keychain: release
 	swift Tests/Keychain.swift
+
+test-auth: release
+	swift Tests/Keychain.swift --interactive

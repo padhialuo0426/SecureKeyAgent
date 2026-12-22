@@ -39,7 +39,6 @@ import Testing
   let b = SigningScope(session: y, key: Data([3]))
   let c = SigningScope(session: x, key: Data([4]))
   #expect(Set([a, b, c]).count == 3)
-  #expect(throws: Failure.self) { try ConnectionSharing.path("../fake", session: x) }
 }
 
 @Test func peerEndsWhenConnectingProcessExits() throws {
@@ -67,8 +66,13 @@ import Testing
   let client = try listener.acceptClient()
   let peer = try #require(SigningPeer(client))
   #expect(peer.pid == process.processIdentifier)
+  #expect(peer.isCurrent)
+  #expect(
+    try peer.identity.verifiedCode().hash
+      == ProcessSecurity.inspect(pid: process.processIdentifier).hash)
   #expect(peer.alive)
   process.terminate()
   process.waitUntilExit()
   #expect(!peer.alive)
+  #expect(!peer.isCurrent && peer.session == nil)
 }

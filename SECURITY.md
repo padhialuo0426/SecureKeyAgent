@@ -32,6 +32,12 @@ During SSH import, the program uses `mlock` to lock dedicated memory pages befor
 
 Each OpenSSH worker exits after signing once. The GPG proxy releases its native backend when the connection ends. Time-limited approvals retain a system authentication context temporarily. These measures cannot guarantee that every copy in libraries, pipes, or the operating system is erased, especially after an abnormal exit.
 
+## Trust assumptions
+
+The operating system and installed Homebrew toolchain must be trusted. The broker checks the GnuPG location, permissions and signature, then compares code identities during its lifetime. An ad hoc signature does not authenticate the publisher. This assumes the initial installation, dynamic libraries and local account are trusted.
+
+The agent checks file identity, change metadata and revision before reusing an approval. The account owner can still change future settings. Check the operation, key and duration in the system prompt.
+
 ## Report a security issue
 
 Use a private reporting channel on the repository’s GitHub Security page if one is available. If there is no private channel, open a public issue only to ask the maintainer how to get in touch privately. Keep exploit details, private keys, passphrases, Keychain contents, and identifying logs out of public reports.

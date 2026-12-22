@@ -17,7 +17,7 @@ The Swift package has one executable target and one unit test target. It links a
 | [main.swift](../Sources/SecureKeyAgent/main.swift) | CLI routing, startup checks, and helper entry points |
 | [Security](../Sources/SecureKeyAgent/Security/) | Secure Enclave operations, system authentication, localized prompts, passphrase derivation, and memory and process protections |
 | [Runtime](../Sources/SecureKeyAgent/Runtime/) | Sockets, processes, terminal identity, shared timing logic, and authentication contexts |
-| [SSH](../Sources/SecureKeyAgent/SSH/) | Agent protocol, signing, Keychain storage, import, export, and connection sharing |
+| [SSH](../Sources/SecureKeyAgent/SSH/) | Agent protocol, signing, Keychain storage, import, export, and private signing workers |
 | [GPG](../Sources/SecureKeyAgent/GPG/) | GnuPG backend, Assuan requests, Pinentry, and approval reuse |
 | [LaunchAgents](../LaunchAgents/) | Templates for services that start at login |
 | [Tests](../Tests/) | Swift Testing unit tests and standalone integration scripts |
@@ -31,7 +31,8 @@ The Swift package has one executable target and one unit test target. It links a
 | `make test` | Runs both test groups. |
 | `make release` | Builds and checks a signed copy with Hardened Runtime enabled. Leaves the installed program untouched. |
 | `make install` | Verifies the signature strictly, replaces the installed executable atomically, and runs a self-check. |
-| `make keychain` | Uses a separate copy of the installed program and temporary identities to create and remove real Keychain test entries. |
+| `make keychain` | Builds a signed candidate and uses an isolated copy to create and remove temporary Keychain entries. |
+| `make test-auth` | Interactive test using temporary identities and a private socket. Approve the first signature, check whether the next one reuses the approval, then cancel the request after revocation. |
 
 The integration script finds Swift sources recursively and defines `INTEGRATION_FIXTURE` only for the temporary build. **Never enable this flag in a production build.** Some tests deliberately deny requests. Check the exit status to determine the outcome. The CLI integration tests require system support for ML-DSA-44 + Ed25519 and a Homebrew build of GnuPG with hybrid encryption support.
 

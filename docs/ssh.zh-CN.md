@@ -65,7 +65,7 @@ ssh-keygen -Y sign -f demo.pub -n local-test message.txt
 ssh-keygen -Y verify -f allowed_signers -I test -n local-test -s message.txt.sig < message.txt
 ```
 
-## 限时授权与连接复用
+## 限时授权
 
 ```sh
 secure-key-agent ssh timeout 10
@@ -77,30 +77,11 @@ secure-key-agent ssh lock
 
 计时从首次批准开始，睡眠也计入。调用不续期。修改时长、执行 `ssh lock` 或重启代理会清除授权。锁定不会中断已打开的远端会话。同一终端启动的脚本也可能使用这段授权，请勿开启代理转发。
 
-### 可选的 SSH 连接复用
+### 连接复用与授权期限
 
-连接复用仅适用于指定主机。首先在交互式 zsh 启动配置中添加以下代码并打开新终端。
+新版不再自动启用 OpenSSH ControlMaster。旧版配置调用的 `ssh _mux` 一律拒绝复用。升级时可以移除原有的 `Match exec` 规则和不再使用的 `SKA_SESSION` 配置。如果还有其他复用规则，请对受保护的主机单独关闭，并用 `ssh -G 主机名` 核对。已经存在的主连接可以继续通信，必要时应另行停止监听。授权期限只约束新的签名请求，不能结束现有远端会话。
 
-```sh
-if [[ -o interactive && -x "$HOME/.local/bin/secure-key-agent" ]]; then
-  if SKA_SESSION=$("$HOME/.local/bin/secure-key-agent" ssh session-id 2>/dev/null); then
-    export SKA_SESSION
-  else
-    unset SKA_SESSION
-  fi
-fi
-```
-
-将下列规则加到 SSH 配置末尾。把 `example-host` 替换为现有主机别名，并确保该主机实际使用 `demo` 对应的公钥。
-
-```sshconfig
-Match originalhost example-host exec "~/.local/bin/secure-key-agent ssh _mux demo %C"
-    ControlMaster auto
-    ControlPath ~/.ssh/cm/${SKA_SESSION}-%C
-    ControlPersist 10m
-```
-
-`ControlPersist` 只计算空闲时间。代理另外校验会话和授权期限，到期时请求主连接停止接受新会话。路径变量仅用于选择套接字。同一用户的恶意程序仍有可能直接访问控制套接字。
+本地签名依赖系统 OpenSSH 支持套接字激活。密钥材料传入前，代理会先移除临时监听路径并核对通信对端。隔离或核验失败时停止操作，不会退回到公开监听的临时代理。
 
 ## 导出与移除
 

@@ -56,6 +56,7 @@ func integration() throws {
     ] + sources)
   try fm.createDirectory(at: vault, withIntermediateDirectories: false)
   try Data().write(to: allow)
+  try run(app, ["ssh", "_mux", "demo", String(repeating: "a", count: 40)], ok: false)
   let policy = vault.appendingPathComponent("ssh-timeout.json")
   for value in ["1", "2", "5", "10", "30"] {
     try run(app, ["ssh", "timeout", value])
@@ -86,6 +87,30 @@ func integration() throws {
       }
       guard fm.fileExists(atPath: sock) else { throw TestFailure("No socket") }
       try run(app, ["ssh", "serve-local"], ok: false)
+      // A pending client must not occupy the signing listener or prevent pruning.
+      let idle = socket(AF_UNIX, SOCK_STREAM, 0)
+      guard idle >= 0 else { throw TestFailure("socket") }
+      defer { close(idle) }
+      var addr = sockaddr_un()
+      addr.sun_family = sa_family_t(AF_UNIX)
+      addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+      guard sock.utf8CString.count <= MemoryLayout.size(ofValue: addr.sun_path) else {
+        throw TestFailure("Socket path")
+      }
+      withUnsafeMutableBytes(of: &addr.sun_path) {
+        $0.copyBytes(from: sock.utf8CString.map { UInt8(bitPattern: $0) })
+      }
+      let connected = withUnsafePointer(to: &addr) { p in
+        p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+          connect(idle, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+      }
+      guard connected == 0 else { throw TestFailure("Connect idle client") }
+      let begin = ContinuousClock.now
+      try run("/usr/bin/ssh-add", ["-l"])
+      guard begin.duration(to: .now) < .seconds(5) else {
+        throw TestFailure("Idle client blocked listener")
+      }
       let test = ["-T", "vault/identity.pub"]
       try run("/usr/bin/ssh-add", test)
       try fm.removeItem(at: allow)
@@ -100,10 +125,17 @@ func integration() throws {
     print("PASS · " + algorithm)
   }
   try run(app, ["gpg", "init"])
+  let config = vault.appendingPathComponent("gpg/gpg-agent.conf")
+  let originalConfig = try Data(contentsOf: config)
+  try (originalConfig + Data("# changed".utf8)).write(to: config)
+  try run(app, ["gpg", "init"], ok: false)
+  try originalConfig.write(to: config)
+  try run(app, ["gpg", "init"])
   try run(vault.appendingPathComponent("pinentry").path, [], ok: false)
   @discardableResult func gpg(_ args: [String], ok: Bool = true) throws -> Data {
     try run(app, ["gpg", "--batch", "--no-tty"] + args, ok: ok)
   }
+  try gpg(["--homedir", "unused", "--list-keys"], ok: false)
   try gpg(["--quick-gen-key", "Test <test@example.invalid>", "brainpoolP512r1", "cert,sign", "1d"])
   let listing = String(decoding: try gpg(["--with-colons", "--list-keys"]), as: UTF8.self)
   guard

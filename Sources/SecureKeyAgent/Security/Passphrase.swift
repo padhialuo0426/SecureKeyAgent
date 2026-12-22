@@ -58,7 +58,7 @@ enum Passphrase: String {
   }
   func emit(
     to destination: Int32 = STDOUT_FILENO, approval: SigningAuthorization? = nil,
-    reason: String? = nil
+    reason: String? = nil, beforeWrite: () throws -> Void = {}
   ) throws {
     var s = stat()
     try require(
@@ -68,7 +68,7 @@ enum Passphrase: String {
     let offset = self == .gpg ? 2 : 0
     try LockedMemory.withBytes(count: 65 + offset) { bytes in
       let key = try secret(approval: approval, reason: reason)
-      guard let ptr = bytes.baseAddress else { throw Failure("Buffer unavailable") }
+      try require(bytes.baseAddress != nil, "Buffer unavailable")
       if offset == 2 {
         bytes[0] = 68
         bytes[1] = 32
@@ -80,7 +80,10 @@ enum Passphrase: String {
         }
       }
       bytes[offset + 64] = 10
-      try require(write(destination, ptr, bytes.count) == bytes.count, "Helper pipe failed")
+      try beforeWrite()
+      try approval?.check()
+      try BoundedIO.send(
+        UnsafeRawBufferPointer(bytes), to: destination, until: .now.advanced(by: .seconds(3)))
     }
   }
 }
@@ -90,7 +93,7 @@ func askpass() throws {
   try Passphrase.ssh.emit()
 }
 func pinentry() throws {
-  let agent = URL(fileURLWithPath: binaryDir + "gpg-agent").resolvingSymlinksInPath()
+  let agent = URL(fileURLWithPath: try GPGTools.path("gpg-agent"))
   try require(parentPath() == agent.path, "Untrusted caller")
   out("OK SecureKeyAgent")
   while let line = readLine() {

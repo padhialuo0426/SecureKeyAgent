@@ -9,25 +9,28 @@ struct SigningWindow: Codable, Equatable {
   static let file = vault.appendingPathComponent("ssh-timeout.json")
   let minutes: Int
   let revision: UUID
+  var stamp: PolicyStamp?
+  enum CodingKeys: String, CodingKey { case minutes, revision }
 
   init(minutes: Int) throws {
     try require(Self.choices.contains(minutes), "Choose 1, 2, 5, 10 or 30 minutes")
     self.minutes = minutes
     self.revision = UUID()
   }
-  static func current() -> Self? {
-    guard (try? regular(file)) != nil, let data = try? Data(contentsOf: file),
-      let window = try? JSONDecoder().decode(Self.self, from: data),
-      choices.contains(window.minutes)
+  static func current(at location: URL = file) -> Self? {
+    guard let (bytes, stamp) = try? PolicyFile.read(location),
+      var setting = try? JSONDecoder().decode(Self.self, from: bytes),
+      choices.contains(setting.minutes)
     else { return nil }
-    return window
+    setting.stamp = stamp
+    return setting
   }
   static func configure(_ value: String?) throws {
     if let value {
       try require(choices.map(String.init).contains(value), "Choose 1, 2, 5, 10 or 30 minutes")
       let window = try SigningWindow(minutes: Int(value)!)
       try secureDirectory(vault)
-      try JSONEncoder().encode(window).write(to: file, options: .atomic)
+      try PolicyFile.write(window, to: file)
     }
     if let window = current() {
       out("SSH signing: \(window.minutes) min per terminal session and key, fixed window")

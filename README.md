@@ -62,7 +62,7 @@ Start the corresponding [SSH](docs/ssh.md) or [GPG](docs/gpg.md) agent to use th
 
 ## Guides
 
-- [SSH and Git](docs/ssh.md) · Import keys, sign commits, reuse connections, export and remove keys
+- [SSH and Git](docs/ssh.md) · Import keys, sign commits, reuse approvals, export and remove keys
 - [GnuPG](docs/gpg.md) · Set up a dedicated keyring, use hybrid encryption, and manage approvals
 - [Hardware file signing](docs/signing.md) · Manage signing identities and verify signatures
 - [Operations](docs/operations.md) · Configure login services, upgrade, and troubleshoot

@@ -35,7 +35,7 @@ secure-key-agent gpg timeout 10
 secure-key-agent gpg serve
 ```
 
-设置限时授权后，包装命令要求代理已运行。前台运行与 [launchd 启动](operations.zh-CN.md) 二选一。如果专用目录已有原生 gpg-agent 监听，请先结束所有相关操作，再执行 `GNUPGHOME="$(secure-key-agent vault-path)/gpg" gpgconf --kill gpg-agent`，然后启动代理。
+尚无套接字时，包装命令会启动临时代理。跨命令复用授权需要常驻代理。未关联到代理已分类事务的独立 Pinentry 不会提供专用口令。前台运行与 [launchd 启动](operations.zh-CN.md) 二选一。如果专用目录已有原生 gpg-agent 监听，请先结束所有相关操作，再执行 `GNUPGHOME="$(secure-key-agent vault-path)/gpg" gpgconf --kill gpg-agent`，然后启动代理。
 
 在第二个终端检查代理。以下环境变量只影响括号内的命令。
 
@@ -63,4 +63,4 @@ secure-key-agent gpg serve
 
 每个连接使用独立的原生 `gpg-agent --server` 后端。原生跨终端口令缓存保持关闭，只有成功的操作可以保留系统认证上下文。来源不明、没有控制终端或私钥导出等其他操作不会复用已有授权。
 
-代理只托管标准 OpenPGP 套接字。不要把专用密钥环用于通用口令请求、纯对称加密或使用不同口令的外部身份。代理不会为 `GET_PASSPHRASE` 提供专用口令，也不提供 GnuPG 的 SSH、extra 或 browser 附加套接字。只传入可信的 GPG 参数。
+代理只托管标准 OpenPGP 套接字。不要把专用密钥环用于通用口令请求、纯对称加密或使用不同口令的外部身份。代理不会为 `GET_PASSPHRASE` 提供专用口令，也不提供 GnuPG 的 SSH、extra 或 browser 附加套接字。包装命令拒绝覆盖 `--homedir` 或另选外部代理等受管参数。只传入可信的 GPG 参数。升级 Homebrew GnuPG 后，请核对安装并重启代理。

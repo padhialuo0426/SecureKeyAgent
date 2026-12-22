@@ -1,3 +1,4 @@
+import Darwin
 // SPDX-License-Identifier: Apache-2.0
 import Foundation
 
@@ -22,35 +23,36 @@ enum GPGAgent {
         try settings.write(to: config, options: .withoutOverwriting)
       }
       try regular(config)
-      try require(Data(contentsOf: config) == settings, "Unexpected gpg-agent configuration")
+      try require(PolicyFile.read(config).0 == settings, "Unexpected gpg-agent configuration")
       try Passphrase.gpg.initialize()
     }
   }
-  static func stopAgent() throws {
-    try run(binaryDir + "gpgconf", ["--kill", "gpg-agent"], limit: 10)
-  }
   static func execute(_ args: [String]) throws {
     try secureDirectory(vault)
+    try GPGTools.validateArguments(args)
     try regular(Passphrase.gpg.file)
     try initialize()
-    if GPGSettings.current() != nil {
-      // Never kill the launchd listener or silently autostart an unscoped agent.
-      try run(
-        binaryDir + "gpg", ["--no-options", "--no-autostart", "--homedir", gpgHome.path] + args,
-        interactive: true, limit: 0)
-      return
-    }
-    try lock("gpg") {
-      try stopAgent()
-      do {
-        try run(
-          binaryDir + "gpg", ["--no-options", "--homedir", gpgHome.path] + args, interactive: true,
-          limit: 0)
-      } catch {
-        try stopAgent()
-        throw error
+    try lock("gpg-client") {
+      // Even single commands require a classified Pinentry request.
+      var temporary: Process?
+      defer { if let temporary { stop(temporary) } }
+      if !fm.fileExists(atPath: GPGProxy.path) {
+        temporary = try process(executable.path, ["gpg", "serve"], quiet: true)
+        for _ in 0..<200 {
+          if fm.fileExists(atPath: GPGProxy.path) { break }
+          try require(temporary?.isRunning == true, "Cannot start dedicated GPG broker")
+          usleep(10000)
+        }
       }
-      try stopAgent()
+      let socket = try AgentSocket()
+      try socket.attach(GPGProxy.path, listening: false)
+      let peer = try PeerIdentity(socket.fd)
+      // launchd owns the listener when socket activation is used.
+      if peer.pid != 1 { try require(peer.matchesCurrentBuild(), "Unexpected GPG broker") }
+      try run(
+        try GPGTools.path("gpg"),
+        ["--no-options", "--no-autostart", "--homedir", gpgHome.path] + args, interactive: true,
+        limit: 0)
     }
   }
 }

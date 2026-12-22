@@ -5,7 +5,7 @@ import Foundation
 // Process.run gives a child its own process group on macOS. OpenSSH must remain
 // in the foreground group to ask for an existing passphrase via /dev/tty.
 final class ForegroundChild {
-  private var pid: pid_t = 0
+  private(set) var pid: pid_t = 0
 
   init(_ file: String, _ args: [String], env: [String: String], input: Int32) throws {
     var actions: posix_spawn_file_actions_t?

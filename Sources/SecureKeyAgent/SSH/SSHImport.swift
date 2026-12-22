@@ -34,57 +34,10 @@ enum SSHImport {
     }
   }
 
-  // Only system OpenSSH parses private key material. Input goes through a pipe, never argv.
-  static func load(
-    _ material: UnsafeMutableRawBufferPointer, into path: String, wipeAfterWrite: Bool
-  ) throws {
-    let input = Pipe()
-    let p = try ForegroundChild(
-      "/usr/bin/ssh-add", ["-q", "-k", "-"],
-      env: [
-        "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8", "SSH_AUTH_SOCK": path,
-        "SSH_ASKPASS_REQUIRE": "never", "HOME": vault.path,
-      ], input: input.fileHandleForReading.fileDescriptor)
-    try input.fileHandleForReading.close()
-    var offset = 0
-    while offset < material.count {
-      let wrote = write(
-        input.fileHandleForWriting.fileDescriptor, material.baseAddress!.advanced(by: offset),
-        material.count - offset)
-      if wrote < 0 && errno == EINTR { continue }
-      try require(wrote > 0, "Cannot write to OpenSSH")
-      offset += wrote
-    }
-    if wipeAfterWrite { LockedMemory.wipe(material) }
-    try input.fileHandleForWriting.close()
-    try p.wait(90)
-  }
-
-  static func withKey<T>(
-    _ bytes: UnsafeMutableRawBufferPointer, wipeAfterWrite: Bool,
-    _ operation: (AgentSocket) throws -> T
-  ) throws -> T {
-    let staging = URL(fileURLWithPath: "/tmp/ska-" + UUID().uuidString)
-    try secureDirectory(staging)
-    defer { try? fm.removeItem(at: staging) }
-    let path = staging.appendingPathComponent("s").path
-    let p = try process("/usr/bin/ssh-agent", ["-D", "-a", path, "-t", "10"], quiet: true)
-    defer { stop(p) }
-    for _ in 0..<200 {
-      if fm.fileExists(atPath: path) { break }
-      try require(p.isRunning && stopping == 0, "Agent worker unavailable")
-      usleep(10000)
-    }
-    let socket = try AgentSocket()
-    try socket.attach(path, listening: false)
-    try load(bytes, into: path, wipeAfterWrite: wipeAfterWrite)
-    try require(unlink(path) == 0, "Cannot detach agent socket")
-    return try operation(socket)
-  }
   static func importedIdentity(_ bytes: UnsafeMutableRawBufferPointer, name: String) throws
     -> SSHIdentity
   {
-    try withKey(bytes, wipeAfterWrite: false) { socket in
+    try PrivateAgent.withKey(bytes, wipeAfterWrite: false) { socket in
       try socket.sendPacket(Data([11]))
       let reply = try socket.packet()
       try require(
@@ -137,7 +90,17 @@ enum SSHImport {
     }
     repeat {
       let request: Data
-      do { request = try input.packet(timeout: 1900) } catch { return }
+      do {
+        request = try input.packet(
+          timeout: 1900,
+          idle: {
+            if let auth = approval,
+              auth.deadline.expired(at: .now) || SigningWindow.current() != auth.window
+            {
+              auth.context.invalidate()
+            }
+          })
+      } catch { return }
       if let approval, approval.deadline.expired(at: .now) {
         // Explicit expiry before touching the key. Never auto-retry a denied request.
         try input.sendPacket(Data([255]))
@@ -146,7 +109,7 @@ enum SSHImport {
       let response = try SSHFrame.route(request, keys: [record.identity]) { _, request in
         try record.withOpenedKey(for: .sign(approval)) { bytes in
           if approval != nil { try input.sendPacket(Data([254])) }
-          return try withKey(bytes, wipeAfterWrite: true) { socket in
+          return try PrivateAgent.withKey(bytes, wipeAfterWrite: true) { socket in
             try socket.sendPacket(request)
             let reply = try socket.packet()
             try require(reply.first == 14, "OpenSSH signing failed")
@@ -154,6 +117,7 @@ enum SSHImport {
           }
         }
       }
+      try approval?.check()
       try input.sendPacket(response)
     } while approval != nil && stopping == 0
   }
@@ -164,7 +128,9 @@ enum SSHImport {
       guard let session = TerminalSession.identify(getpid()) else { exit(1) }
       out(session.tag)
     case "_mux" where args.count == 3:
-      try ConnectionSharing.check(args[1], hash: args[2])
+      // A multiplexed connection cannot enforce a fresh key authorization.
+      // Existing Match exec configurations must fail closed without touching a master.
+      exit(1)
     case "timeout" where args.count <= 2: try SigningWindow.configure(args.dropFirst().first)
     case "lock" where args.count == 1: try SigningWindow.revoke()
     case "export" where args.count == 4 && args[2] == "--output":
@@ -189,9 +155,6 @@ enum SSHImport {
         let keys = try names.map { try SSHKeychain.read($0).identity }
         let pool = SigningPool()
         try SSHAgent.listen(prune: pool.prune) { request, peer in
-          if request.starts(with: ConnectionSharing.prefix) {
-            return try pool.mux(request, keys: keys, peer: peer)
-          }
           return try SSHFrame.route(request, keys: keys) { id, packet in
             try pool.sign(id, packet, peer: peer)
           }
