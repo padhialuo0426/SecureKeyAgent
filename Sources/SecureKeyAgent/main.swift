@@ -2,47 +2,7 @@
 import Darwin
 import Foundation
 
-let usage = """
-  SecureKeyAgent · macOS
-
-  Generate a key pair in Secure Enclave · ML-DSA-87 file signatures
-    secure-key-agent keygen
-    secure-key-agent sign FILE SIGNATURE
-    secure-key-agent verify PUB FILE SIGNATURE
-
-  Import and encrypt existing OpenSSH keys · macOS Keychain
-    secure-key-agent ssh import NAME PRIVATE_KEY_FILE
-    secure-key-agent ssh list
-    secure-key-agent ssh timeout [1|2|5|10|30]    Minutes per terminal session and key
-    secure-key-agent ssh lock                     Revoke current signing approvals
-    secure-key-agent ssh public NAME
-    secure-key-agent ssh export NAME --output NEW_FILE  Restore original private key with macOS approval
-    secure-key-agent ssh serve [NAME ...]
-    secure-key-agent ssh remove NAME SHA256:FINGERPRINT
-
-  Generate a local OpenSSH key · encrypted file
-    secure-key-agent ssh generate mldsa44-ed25519|ecdsa
-    secure-key-agent ssh serve-local
-
-  GnuPG · dedicated keyring
-    secure-key-agent gpg init
-    secure-key-agent gpg serve
-    secure-key-agent gpg timeout [1|2|5|10|30]
-    secure-key-agent gpg lock
-    secure-key-agent gpg ARGS...
-
-  Authorization · Touch ID, Apple Watch or Mac login password
-    secure-key-agent auth status
-    secure-key-agent auth upgrade ssh NAME
-    secure-key-agent auth upgrade gpg
-    secure-key-agent auth upgrade local-ssh
-
-  Diagnostics
-    secure-key-agent security-status            Check process protections and locked memory
-    secure-key-agent vault-path
-    secure-key-agent probe                      Test that unattended access is denied
-    secure-key-agent check                      Test with two system prompts
-  """
+nonisolated var usage: String { Help.render() }
 func main(_ args: [String]) throws {
   umask(0o077)
   var limit = rlimit(rlim_cur: 0, rlim_max: 0)
@@ -54,9 +14,32 @@ func main(_ args: [String]) throws {
       "Installed build requires Hardened Runtime. Run make install.")
   }
   let role = (CommandLine.arguments[0] as NSString).lastPathComponent
+  if role == "job-askpass" { return try AutomationJob.ask() }
   if role == "askpass" { return try askpass() }
   if role == "pinentry" { return try pinentry() }
+  if args.first == "_complete" {
+    let opts = Completion.options(Array(args.dropFirst()))
+    if !opts.isEmpty { out(opts.joined(separator: "\n")) }
+    return
+  }
+  if args.first == "help" { return try Help.show(Array(args.dropFirst())) }
+  if let last = args.last, ["--help", "-h"].contains(last) {
+    return try Help.show(Array(args.dropLast()))
+  }
   switch args.first {
+  case "completion" where args.count == 2: out(try Completion.script(args[1]))
+
+  case "policy": try PolicyCommand.main(Array(args.dropFirst()))
+  case "ssh"
+  where args.count == 7 && args[1] == "generate" && args[3] == "--algorithm"
+    && args[5] == "--policy" && args[6] == "auto":
+    try AutomationJob.generate(args[2], kind: args[4])
+  case "ssh" where args.count == 3 && args[1] == "serve-auto": try AutomationJob.serve(args[2])
+  case "ssh" where args.count == 3 && args[1] == "auto-socket":
+    _ = try AutomationJob.read(args[2])
+    out(AutomationJob.socket(args[2]))
+  case "ssh" where args.count == 3 && args[1] == "auto-public":
+    out(try AutomationJob.read(args[2]).line)
   case "_private-agent" where args.count == 1: try PrivateAgent.activate()
   case "_verify-parent" where args.count == 1: try ProcessSecurity.validateParent()
   case "security-status" where args.count == 1: try ProcessSecurity.report()

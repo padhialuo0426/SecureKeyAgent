@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0
+import Foundation
+import Testing
+
+@testable import SecureKeyAgent
+
+@Test func policyDefaultsAndLevels() throws {
+  var rules = AccessPolicy()
+  #expect(rules.standard == .session && rules.sshMinutes == 10 && rules.gpgMinutes == 10)
+  #expect(AccessLevel.allCases.map(\.rawValue) == ["auto", "session", "always", "deny"])
+  #expect(AccessLevel(rawValue: "automatic") == nil)
+  #expect(rules.effective("native/signing") == .always)
+  #expect(rules.effective("job/test") == .deny)
+  rules.standard = .auto
+  #expect(throws: Failure.self) { try rules.validate() }
+  rules.standard = .deny
+  #expect(throws: Failure.self) { try rules.permit("ssh/name") }
+  rules.rules["ssh/exempt"] = KeyRule(level: .always, label: "example")
+  try rules.permit("ssh/exempt")
+  #expect(rules.effective("ssh/name") == .deny)
+  rules.rules["gpg/test"] = KeyRule(level: .auto, label: "test")
+  #expect(throws: Failure.self) { try rules.validate() }
+}
+@Test func relaxingRequiresApproval() throws {
+  let base = AccessPolicy()
+  var strict = base
+  strict.rules["ssh/test"] = KeyRule(level: .deny, label: "test")
+  #expect(!strict.requiresConfirmation(from: base))
+  #expect(base.requiresConfirmation(from: strict))
+  var extended = base
+  try extended.adjust(30, ssh: false, gpg: true)
+  #expect(extended.requiresConfirmation(from: base))
+  #expect(!base.requiresConfirmation(from: extended))
+  var deny = base
+  deny.standard = .deny
+  #expect(base.requiresConfirmation(from: deny))
+  #expect(throws: Failure.self) { try extended.adjust(15, ssh: true, gpg: true) }
+}
+@Test func hybridRestrictions() {
+  var rules = AccessPolicy()
+  rules.rules["gpg/one"] = KeyRule(level: .always, label: "A", grips: ["a"])
+  #expect(rules.gpgLevel(["a", "b"]) == .always)
+  rules.standard = .deny
+  #expect(rules.gpgLevel(["a", "b"]) == .deny)
+  rules.rules["gpg/pair"] = KeyRule(level: .session, label: "AB", grips: ["a", "b"])
+  rules.rules["gpg/one"] = KeyRule(level: .deny, label: "A", grips: ["a"])
+  #expect(rules.gpgLevel(["a", "b"]) == .deny)
+  #expect(throws: Failure.self) { try rules.requireUsable("gpg/pair", grips: ["a", "b"]) }
+}
+@Test func localizedHelpAndContextualCompletion() {
+  #expect(Set(PromptLanguage.allCases.map { Help.render("policy", language: $0) }).count == 5)
+  for topic in Help.topics {
+    for lang in PromptLanguage.allCases {
+      let text = Help.render(topic, language: lang)
+      #expect(text.contains("secure-key-agent " + (topic == "diagnostics" ? "probe" : topic)))
+      #expect(!text.contains("_sign") && !text.contains("automatic"))
+    }
+  }
+  #expect(
+    Completion.options(["policy", "set", "ssh", "demo", "auto"]) == ["temporary", "persistent"])
+  #expect(Completion.options(["policy", "set", "gpg", "fingerprint", "auto"]) == ["temporary"])
+  #expect(!Completion.options(["policy", "default"]).contains("auto"))
+  #expect(Completion.options(["policy", "timeout"]) == ["1", "2", "5", "10", "30"])
+}
+@Test func mapGPGMetadata() {
+  let f = String(repeating: "F", count: 64)
+  let a = String(repeating: "A", count: 40)
+  let b = String(repeating: "B", count: 40)
+  let data = Data("sub:::::::::\nfpr:::::::::\(f):\ngrp:::::::::\(a),\(b):\n".utf8)
+  #expect(GPGKey.keys(data) == [GPGKey(fingerprint: f, grips: [a, b])])
+}
+
+@Test func grantCommandKeepsListAsAKeyName() throws {
+  try SSHIdentity.validateName("list")
+  #expect(try TemporaryGrants.requestedKey(TemporaryGrants.grantRequest("list")) == "list")
+  #expect(throws: Failure.self) { try TemporaryGrants.requestedKey("list") }
+}
+
+@Test func deletingAnIdentityDiscardsItsUnattendedCapability() throws {
+  var policy = AccessPolicy()
+  let id = "ssh/SHA256:sample"
+  let box = Envelope(key: Data([1]), ct: Data([2]), sealedSecret: Data([3]))
+  policy.rules[id] = KeyRule(level: .auto, label: "test", signingEnvelope: box)
+  try policy.validate()
+  policy.retireCapability(id)
+  #expect(policy.rules[id] == nil && policy.effective(id) == .session)
+  policy.rules[id] = KeyRule(level: .deny, label: "test")
+  policy.retireCapability(id)
+  #expect(policy.effective(id) == .deny)
+}
+
+@Test func refusalHasPriorityForGPGManagement() throws {
+  let g = String(repeating: "C", count: 40)
+  var request = GPGRequest()
+  _ = try request.reply(Data("OK".utf8))
+  try request.command(Data(("EXPORT_KEY " + g).utf8))
+  var policy = AccessPolicy()
+  policy.rules["gpg/subkey"] = KeyRule(level: .deny, label: "test", grips: [g])
+  #expect(throws: Failure.self) { try request.level(policy) }
+}
+
+@Test func completionScriptsHaveNoStateChangingCommands() throws {
+  for shell in Completion.shells {
+    let script = try Completion.script(shell)
+    #expect(script.contains("secure-key-agent _complete"))
+    #expect(!script.contains("eval ") && !script.contains("policy set"))
+  }
+  #expect(throws: Failure.self) { try Completion.script("unknown") }
+}

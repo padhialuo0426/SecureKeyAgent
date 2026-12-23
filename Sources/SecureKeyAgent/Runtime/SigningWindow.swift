@@ -7,8 +7,8 @@ import LocalAuthentication
 struct SigningWindow: Codable, Equatable {
   static let choices = [1, 2, 5, 10, 30]
   static let file = vault.appendingPathComponent("ssh-timeout.json")
-  let minutes: Int
-  let revision: UUID
+  var minutes: Int
+  var revision: UUID
   var stamp: PolicyStamp?
   enum CodingKeys: String, CodingKey { case minutes, revision }
 
@@ -17,7 +17,7 @@ struct SigningWindow: Codable, Equatable {
     self.minutes = minutes
     self.revision = UUID()
   }
-  static func current(at location: URL = file) -> Self? {
+  static func current(at location: URL) -> Self? {
     guard let (bytes, stamp) = try? PolicyFile.read(location),
       var setting = try? JSONDecoder().decode(Self.self, from: bytes),
       choices.contains(setting.minutes)
@@ -25,23 +25,12 @@ struct SigningWindow: Codable, Equatable {
     setting.stamp = stamp
     return setting
   }
+  static func current() -> Self? { try? PolicyStore.timing(ssh: true) }
   static func configure(_ value: String?) throws {
-    if let value {
-      try require(choices.map(String.init).contains(value), "Choose 1, 2, 5, 10 or 30 minutes")
-      let window = try SigningWindow(minutes: Int(value)!)
-      try secureDirectory(vault)
-      try PolicyFile.write(window, to: file)
-    }
-    if let window = current() {
-      out("SSH signing: \(window.minutes) min per terminal session and key, fixed window")
-    } else {
-      out("SSH signing: approval for each request")
-    }
+    try PolicyStore.duration(value, ssh: true, gpg: false)
   }
-  static func revoke() throws {
-    if let window = current() { try configure(String(window.minutes)) }
-    out("Previous SSH signing approvals revoked")
-  }
+  static func revoke() throws { try PolicyStore.revoke(ssh: true) }
+
 }
 
 struct ApprovalDeadline {
@@ -59,7 +48,11 @@ final class SigningAuthorization {
   let window: SigningWindow
   let pid: pid_t
   let gpg: Bool
-  init(_ window: SigningWindow, pid: pid_t, gpg: Bool = false) {
+  let temporary: Bool
+  private let gate = NSLock()
+  func withExclusiveUse<T>(_ body: () throws -> T) rethrows -> T { try gate.withLock(body) }
+  init(_ window: SigningWindow, pid: pid_t, gpg: Bool = false, temporary: Bool = false) {
+    self.temporary = temporary
     self.gpg = gpg
     self.window = window
     self.pid = pid
@@ -74,6 +67,6 @@ final class SigningAuthorization {
   }
   func approved() throws {
     try check()
-    deadline.approved(at: .now, minutes: window.minutes)
+    if !temporary { deadline.approved(at: .now, minutes: window.minutes) }
   }
 }

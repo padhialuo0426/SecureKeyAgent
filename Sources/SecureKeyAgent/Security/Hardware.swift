@@ -94,6 +94,8 @@ enum SecureEnclaveSigner {
   }
   static func sign(_ input: URL, _ output: URL) throws {
     try secureDirectory(vault)
+    let access = try PolicyStore.load()
+    try access.permit("native/signing")
     try regular(handle)
     try require(!fm.fileExists(atPath: output.path), "Refusing to overwrite signature")
     let data = try Data(contentsOf: input)
@@ -106,6 +108,7 @@ enum SecureEnclaveSigner {
       return try key.signature(for: data, context: context)
     }
     try require(valid(pub, data, signature), "Signature self-check failed")
+    try PolicyStore.check(access)
     try signature.write(to: output, options: .withoutOverwriting)
   }
   static func verify(_ pub: URL, _ input: URL, _ signature: URL) throws {

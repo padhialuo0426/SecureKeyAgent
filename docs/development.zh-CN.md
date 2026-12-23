@@ -15,6 +15,8 @@ SwiftPM 使用一个可执行目标和一个单元测试目标。工程链接 ma
 | 路径 | 职责 |
 |---|---|
 | [main.swift](../Sources/SecureKeyAgent/main.swift) | 命令行路由、启动检查与助手入口 |
+| [CLI](../Sources/SecureKeyAgent/CLI/) | 多语言帮助与 Shell 补全 |
+| [Policy](../Sources/SecureKeyAgent/Policy/) | 策略决策、授权与自动化任务 |
 | [Security](../Sources/SecureKeyAgent/Security/) | Secure Enclave、系统认证、消息本地化、口令派生、内存及进程保护 |
 | [Runtime](../Sources/SecureKeyAgent/Runtime/) | 套接字、进程、终端身份、共享计时与授权上下文 |
 | [SSH](../Sources/SecureKeyAgent/SSH/) | Agent 协议、签名、钥匙串条目、密钥导入导出与隔离签名进程 |

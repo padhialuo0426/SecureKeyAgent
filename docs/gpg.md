@@ -28,7 +28,7 @@ Encryption combines ML-KEM-1024 with Brainpool P-512. Signatures use classical E
 
 ## Enable approvals per terminal session
 
-By default, each operation prompts for approval. Run these commands in the first terminal. If the background service is already running, set only the duration.
+The persistent proxy defaults to L1 with a 10-minute window. Set [individual policies](policy.md) for subkeys. Run these commands in the first terminal. If the background service is already running, set only the duration.
 
 ```sh
 secure-key-agent gpg timeout 10
@@ -61,6 +61,6 @@ The timer starts at the first approval. Later operations never extend it. Approv
 
 The proxy checks the controlling terminal of the local Homebrew GPG process. It distinguishes `PKSIGN` from `PKDECRYPT` in Assuan requests and matches the full keygrip. For hybrid keys, both components must match. The prompt shows the operation, keygrip prefix or prefixes, session ID, and duration. Other programs in the same terminal can also request operations.
 
-Each connection gets its own native `gpg-agent --server` backend. GnuPG’s cross-terminal passphrase cache stays disabled. Only successful operations can retain a system authentication context. Unidentified callers, clients without a controlling terminal, and other operations such as private key export cannot reuse an approval.
+Each connection gets its own native `gpg-agent --server` backend. GnuPG’s cross-terminal passphrase cache stays disabled. Only successful operations can retain a system authentication context. L1 requires a recognized caller and a controlling terminal. Explicit temporary L0 lets a recognized GPG client use that key without a terminal. Export never reuses signing or decryption approvals.
 
 The proxy serves only the standard OpenPGP socket. Keep generic password requests, symmetric-only encryption, and external identities with different passphrases in a separate keyring. The proxy does not supply the dedicated passphrase to `GET_PASSPHRASE` or provide GnuPG’s SSH, extra, or browser sockets. The wrapper rejects overrides of managed options such as `--homedir` and external agent selection. Pass only trusted arguments to GPG. After upgrading Homebrew GnuPG, verify the installation and restart the proxy.

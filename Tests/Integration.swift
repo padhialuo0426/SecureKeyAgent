@@ -57,6 +57,18 @@ func integration() throws {
   try fm.createDirectory(at: vault, withIntermediateDirectories: false)
   try Data().write(to: allow)
   try run(app, ["ssh", "_mux", "demo", String(repeating: "a", count: 40)], ok: false)
+  let defaults = try run(app, ["policy", "list"])
+  guard String(decoding: defaults, as: UTF8.self).contains("L1 session · SSH 10 min · GPG 10 min")
+  else { throw TestFailure("Wrong defaults") }
+  try run(app, ["policy", "default", "auto"], ok: false)
+  try run(app, ["policy", "default", "automatic"], ok: false)
+  try run(app, ["policy", "default", "deny"])
+  try fm.removeItem(at: allow)
+  try run(app, ["policy", "default", "session"], ok: false)
+  guard String(decoding: try run(app, ["policy", "default"]), as: UTF8.self).contains("L3 deny")
+  else { throw TestFailure("Revoked downgrade persisted") }
+  try Data().write(to: allow)
+  try run(app, ["policy", "default", "session"])
   let policy = vault.appendingPathComponent("ssh-timeout.json")
   for value in ["1", "2", "5", "10", "30"] {
     try run(app, ["ssh", "timeout", value])
@@ -190,7 +202,21 @@ func integration() throws {
   guard try gpg(decrypt, ok: false).isEmpty else {
     throw TestFailure("Broker permitted denied request")
   }
-  print("PASS · GPG proxy")
+  try Data().write(to: allow)
+  let fprs = String(decoding: try gpg(["--with-colons", "--list-keys"]), as: UTF8.self).split(
+    separator: "\n"
+  ).filter { $0.hasPrefix("fpr:") }.map { String($0.split(separator: ":").last!) }
+  guard fprs.count == 2 else { throw TestFailure("Expected two GPG fingerprints") }
+  try run(app, ["policy", "set", "gpg", fprs[1], "auto", "persistent"], ok: false)
+  try run(app, ["policy", "set", "gpg", fprs[1], "deny"])
+  guard try gpg(decrypt, ok: false).isEmpty else { throw TestFailure("L3 decrypted") }
+  try gpg(["--detach-sign", "-o", "separate.sig", "message"])
+  try run(app, ["policy", "set", "gpg", fprs[0], "deny"])
+  try gpg(["--detach-sign", "-o", "blocked.sig", "message"], ok: false)
+  try gpg(["--verify", "separate.sig", "message"])
+  try run(app, ["policy", "reset", "gpg", fprs[1]])
+  guard try gpg(decrypt) == data else { throw TestFailure("Subkey reset failed") }
+  print("PASS · GPG proxy and per-key policies")
 }
 do { try integration() } catch {
   print("FAIL", error)

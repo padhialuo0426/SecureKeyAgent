@@ -44,6 +44,24 @@ struct GPGRequest {
   private var candidate: [String]?
   private(set) var operation: GPGOperation?
   private var active: Action?
+  private(set) var managementGrips: [String] = []
+  func level(_ rules: AccessPolicy) throws -> AccessLevel {
+    guard let action = permittedAction else { throw Failure("Unclassified GPG operation") }
+    let level: AccessLevel
+    if let operation {
+      level = rules.gpgLevel(operation.grips)
+    } else if !managementGrips.isEmpty {
+      level = rules.gpgLevel(managementGrips)
+    } else if (action == .exportKey || action == .change)
+      && rules.rules.contains(where: { $0.key.hasPrefix("gpg/") && $0.value.level == .deny })
+    {
+      level = .deny
+    } else {
+      level = rules.standard
+    }
+    try require(level != .deny, "Denied by GPG access policy")
+    return level
+  }
   var permittedAction: Action? { phase == .active ? active : nil }
   private mutating func reject() throws -> Never {
     phase = .failed
@@ -92,6 +110,7 @@ struct GPGRequest {
     operation = nil
     candidate = nil
     active = Action(rawValue: verb)
+    managementGrips = words.dropFirst().compactMap { Self.grip($0) }
     switch verb {
     case "SETKEY", "SIGKEY":
       let previous = selected
@@ -181,26 +200,12 @@ struct GPGScope: Hashable {
 
 enum GPGSettings {
   static let file = vault.appendingPathComponent("gpg-timeout.json")
-  static func current() -> SigningWindow? { SigningWindow.current(at: file) }
+  static func current() -> SigningWindow? { try? PolicyStore.timing(ssh: false) }
   static func set(_ value: String?) throws {
-    if let value {
-      guard let minutes = Int(value), String(minutes) == value else {
-        throw Failure("Invalid minutes")
-      }
-      let setting = try SigningWindow(minutes: minutes)
-      try secureDirectory(vault)
-      try PolicyFile.write(setting, to: file)
-    }
-    if let setting = current() {
-      out("GPG: \(setting.minutes) min per terminal, key and operation, fixed window")
-    } else {
-      out("GPG: approval for each operation")
-    }
+    try PolicyStore.duration(value, ssh: false, gpg: true)
   }
-  static func revoke() throws {
-    if let current = current() { try set(String(current.minutes)) }
-    out("Previous GPG approvals revoked")
-  }
+  static func revoke() throws { try PolicyStore.revoke(ssh: false) }
+
 }
 
 // One lease is checked out by one transaction. Successful server replies alone
@@ -212,6 +217,7 @@ final class GPGApprovals: @unchecked Sendable {
   func prune() {
     mutex.lock()
     defer { mutex.unlock() }
+    if available.isEmpty { return }
     let current = GPGSettings.current()
     if current != generation {
       available.removeAll()
@@ -223,7 +229,11 @@ final class GPGApprovals: @unchecked Sendable {
     prune()
     mutex.lock()
     defer { mutex.unlock() }
-    guard let window = generation, scope.terminal.alive else { return nil }
+    guard let window = GPGSettings.current(), scope.terminal.alive else { return nil }
+    if generation != window {
+      available.removeAll()
+      generation = window
+    }
     return available.removeValue(forKey: scope)
       ?? SigningAuthorization(window, pid: scope.terminal.sid, gpg: true)
   }

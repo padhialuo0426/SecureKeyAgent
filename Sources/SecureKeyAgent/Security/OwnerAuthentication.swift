@@ -65,12 +65,22 @@ extension Passphrase {
   var binding: Data { Data("SecureKeyAgent/owner/v1/\(rawValue)".utf8) }
   func upgrade() throws {
     try lock(rawValue.lowercased()) {
+      let rules = try PolicyStore.load()
+      if self == .ssh {
+        try rules.permit("local/identity")
+      } else {
+        try require(
+          rules.standard != .deny
+            && !rules.rules.contains { $0.key.hasPrefix("gpg/") && $0.value.level == .deny },
+          "Disabled GPG identities")
+      }
       try regular(file)
       let previous = try Data(contentsOf: file)
       let old = try JSONDecoder().decode(Envelope.self, from: previous)
       let upgraded = try old.upgraded(label: rawValue, binding: binding)
       let next = try JSONEncoder().encode(upgraded)
       try require(Data(contentsOf: file) == previous, "Record changed; retry")
+      try PolicyStore.check(rules)
       try next.write(to: file, options: .atomic)
       do {
         try require(Data(contentsOf: file) == next, "Read-back failed")
@@ -87,6 +97,8 @@ extension SSHKeychain {
   static func upgrade(_ name: String) throws {
     try lock("ssh") {
       let old = try read(name)
+      let rules = try PolicyStore.load()
+      try rules.permit(old.identity.target)
       let upgraded = try old.wrapped.upgraded(label: "SSH " + name, binding: old.identity.binding)
       let next = SSHRecord(identity: old.identity, wrapped: upgraded, ciphertext: old.ciphertext)
       try require(read(name) == old, "Record changed; retry")
@@ -94,6 +106,7 @@ extension SSHKeychain {
         let attrs = [kSecValueData as String: try JSONEncoder().encode(r)]
         try check(SecItemUpdate(query(name) as CFDictionary, attrs as CFDictionary))
       }
+      try PolicyStore.check(rules)
       try replace(next)
       do {
         try require(read(name) == next, "Keychain read-back failed")

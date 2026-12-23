@@ -15,6 +15,8 @@ The Swift package has one executable target and one unit test target. It links a
 | Path | Responsibility |
 |---|---|
 | [main.swift](../Sources/SecureKeyAgent/main.swift) | CLI routing, startup checks, and helper entry points |
+| [CLI](../Sources/SecureKeyAgent/CLI/) | Localized help and shell completion |
+| [Policy](../Sources/SecureKeyAgent/Policy/) | Access decisions, grants, and job identities |
 | [Security](../Sources/SecureKeyAgent/Security/) | Secure Enclave operations, system authentication, localized prompts, passphrase derivation, and memory and process protections |
 | [Runtime](../Sources/SecureKeyAgent/Runtime/) | Sockets, processes, terminal identity, shared timing logic, and authentication contexts |
 | [SSH](../Sources/SecureKeyAgent/SSH/) | Agent protocol, signing, Keychain storage, import, export, and private signing workers |

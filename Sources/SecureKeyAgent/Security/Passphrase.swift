@@ -60,6 +60,17 @@ enum Passphrase: String {
     to destination: Int32 = STDOUT_FILENO, approval: SigningAuthorization? = nil,
     reason: String? = nil, beforeWrite: () throws -> Void = {}
   ) throws {
+    try emitBytes(approval: approval, destination: destination, beforeWrite: beforeWrite) {
+      try secret(approval: approval, reason: reason)
+    }
+  }
+  func emitJob(_ key: SymmetricKey) throws {
+    try emitBytes(approval: nil, destination: STDOUT_FILENO, beforeWrite: {}) { key }
+  }
+  private func emitBytes(
+    approval: SigningAuthorization?, destination: Int32, beforeWrite: () throws -> Void,
+    derive: () throws -> SymmetricKey
+  ) throws {
     var s = stat()
     try require(
       fstat(destination, &s) == 0 && [S_IFIFO, S_IFSOCK].contains(s.st_mode & S_IFMT),
@@ -67,7 +78,7 @@ enum Passphrase: String {
     let hex = Array("0123456789abcdef".utf8)
     let offset = self == .gpg ? 2 : 0
     try LockedMemory.withBytes(count: 65 + offset) { bytes in
-      let key = try secret(approval: approval, reason: reason)
+      let key = try derive()
       try require(bytes.baseAddress != nil, "Buffer unavailable")
       if offset == 2 {
         bytes[0] = 68
@@ -90,7 +101,9 @@ enum Passphrase: String {
 func askpass() throws {
   try require(
     ["/usr/bin/ssh-add", "/usr/bin/ssh-keygen"].contains(parentPath()), "Untrusted caller")
-  try Passphrase.ssh.emit()
+  let state = try PolicyStore.load()
+  try state.permit("local/identity")
+  try Passphrase.ssh.emit(beforeWrite: { try PolicyStore.check(state) })
 }
 func pinentry() throws {
   let agent = URL(fileURLWithPath: try GPGTools.path("gpg-agent"))

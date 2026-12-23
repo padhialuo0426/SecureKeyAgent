@@ -21,6 +21,7 @@ enum SSHAgent {
   static func generate(_ kind: String) throws {
     try require(["ecdsa", "mldsa44-ed25519"].contains(kind), "Unsupported SSH algorithm")
     try secureDirectory(vault)
+    try PolicyStore.load().permit("local/identity")
     try lock("ssh") {
       try require(
         !fm.fileExists(atPath: identity.path) && !fm.fileExists(atPath: sshPublic.path),
@@ -44,6 +45,7 @@ enum SSHAgent {
   }
   // One OpenSSH worker per operation. No persistent decrypted identity in the listener.
   static func sign(_ request: Data) throws -> Data {
+    try PolicyStore.load().permit("local/identity")
     try encrypted(identity)
     return try SSHImport.withFile(identity) { bytes in
       try PrivateAgent.withKey(bytes, wipeAfterWrite: true, local: true) { socket in
@@ -71,7 +73,8 @@ enum SSHAgent {
     }
   }
   static func listen(
-    prune: () -> Void = {}, _ respond: @escaping @Sendable (Data, SigningPeer?) throws -> Data
+    path authSocket: String = authSocket, prune: () -> Void = {},
+    _ respond: @escaping @Sendable (Data, SigningPeer?) throws -> Data
   ) throws {
     handleShutdown()
     let server = try AgentSocket()

@@ -57,11 +57,14 @@ enum SigningRetry {
 // A checked-out worker is not reachable by any other request. No IPC, user
 // interaction or process teardown is performed under the pool lock.
 final class SigningPool: @unchecked Sendable {
+  let grants = TemporaryGrants(gpg: false)
   private let mutex = NSLock()
   private var workers = [SigningScope: SigningWorker]()
   private var busy = Set<SigningScope>()
   private var current: SigningWindow?
   func prune() {
+    grants.prune()
+    if mutex.withLock({ workers.isEmpty && busy.isEmpty }) { return }
     let setting = SigningWindow.current()
     var retired = [SigningWorker]()
     mutex.lock()
@@ -87,11 +90,37 @@ final class SigningPool: @unchecked Sendable {
   }
   func sign(_ id: SSHIdentity, _ request: Data, peer: SigningPeer?) throws -> Data {
     prune()
-    guard let session = peer?.session, let window = SigningWindow.current() else {
-      return try SigningWorker(id).sign(request)
+    let rules = try PolicyStore.load()
+    try rules.permit(id.target)
+    let level = rules.effective(id.target)
+    if let result = try grants.withGrant(
+      id.target,
+      { grant in
+        let record = try SSHKeychain.read(id.name)
+        try require(record.identity == id, "Identity changed")
+        return try record.withOpenedKey(for: .sign(grant)) { bytes in
+          try PrivateAgent.withKey(bytes, wipeAfterWrite: true) { channel in
+            try channel.sendPacket(request)
+            let response = try channel.packet()
+            try require(response.first == 14, "Signature failed")
+            return response
+          }
+        }
+      })
+    {
+      try PolicyStore.check(rules)
+      return result
     }
+    guard level == .session, let session = peer?.session, let window = SigningWindow.current()
+    else {
+      let response = try SigningWorker(id).sign(request)
+      try PolicyStore.check(rules)
+      return response
+    }
+    try require(window.revision == rules.revision, "Policy changed")
     let scope = SigningScope(session: session, key: id.blob)
     var prior = try mutex.withLock {
+      if workers.isEmpty && busy.isEmpty { current = window }
       try require(current == window && busy.insert(scope).inserted, "Signing scope busy or changed")
       return workers.removeValue(forKey: scope)
     }

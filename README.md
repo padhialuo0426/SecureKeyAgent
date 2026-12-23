@@ -44,6 +44,23 @@ secure-key-agent verify "$(secure-key-agent vault-path)/signing.pub" message.txt
 
 Approve the signing request when macOS prompts you. `Verified · ML-DSA-87` confirms that the signature matches the file and public key. A recipient can verify the signature with the file, the signature, and a public key they have independently authenticated.
 
+## Choose an access policy
+
+| Level | Policy | Behavior |
+|---|---|---|
+| L0 | `auto` | Unattended after explicit approval. Temporary by default for personal keys, with persistent access available for SSH |
+| L1 | `session` | Reuse approval by terminal and key, separately for GPG signing and decryption |
+| L2 | `always` | Require fresh approval every time |
+| L3 | `deny` | Refuse private operations without a prompt. Public key queries and verification remain available |
+
+**Use L0 with care.** Other programs with socket access may use the key. Running `ssh lock` leaves persistent L0 active. Read the [policy guide](docs/policy.md) first.
+
+```sh
+secure-key-agent policy list
+secure-key-agent help policy
+secure-key-agent help completion
+```
+
 ## Reuse an approval
 
 If you sign a Git commit and push with the same SSH key in the same terminal, you can approve both operations once. GPG keeps separate timers for signing and decryption.
@@ -58,7 +75,7 @@ Choose **1, 2, 5, 10, or 30 minutes**. The timer starts at the first approval. L
 
 Scripts in the same terminal can also use an active approval. Revoke it before running untrusted commands. Exporting an SSH private key always requires separate approval.
 
-Start the corresponding [SSH](docs/ssh.md) or [GPG](docs/gpg.md) agent to use this feature. Fresh installations prompt for each request until you set a duration.
+Start the corresponding [SSH](docs/ssh.md) or [GPG](docs/gpg.md) agent to use this feature. New installations use **L1 session, 10 minutes**. See [Access policies and shell completion](docs/policy.md) for per-key overrides, unattended jobs and explicit denial.
 
 ## Guides
 

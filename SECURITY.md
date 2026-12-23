@@ -24,6 +24,10 @@ SecureKeyAgent is under development and has not undergone an independent securit
 - Scripts and background processes in the same controlling terminal may reuse a time-limited approval. Run `secure-key-agent ssh lock` and `secure-key-agent gpg lock` before switching tasks. Existing remote sessions can continue.
 - Avoid agent forwarding and sharing connections. File permissions and code signature checks cannot fully isolate the agent from malicious software running under your account. Other programs can still use any unencrypted private key files you keep.
 
+## Unattended access
+
+L0 allows local processes with access to the relevant socket to use the key. It does not verify the destination server, repository, or command. Persistent personal SSH access adds a device-bound way to unlock the signing key without user presence. A process that obtains these materials and can run on that Mac may operate outside the CLI export rules. Prefer dedicated job keys and limit permissions on the server. Disabling a persistent grant cannot recall copies or close existing connections. See [Access policies](docs/policy.md).
+
 ## Runtime protections
 
 `security-status` checks code signatures, the relationship between the parent and worker processes, Hardened Runtime, and core dump limits. It also tests whether the program can lock and clear 64 KiB of memory.

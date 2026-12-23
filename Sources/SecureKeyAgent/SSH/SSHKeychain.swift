@@ -77,7 +77,20 @@ struct SSHRecord: Codable, Equatable {
     }
     let approval: SigningAuthorization?
     if case .sign(let session) = purpose { approval = session } else { approval = nil }
-    let secret = try wrapped.unlock(reason: reason, binding: identity.binding, approval: approval)
+    let rules = try PolicyStore.load()
+    try rules.permit(identity.target)
+    let secret: SymmetricKey
+    if case .sign = purpose, let auto = rules.rules[identity.target]?.signingEnvelope {
+      secret = try Automation.restore(auto, self)
+    } else {
+      if let approval, !approval.temporary {
+        try require(
+          rules.effective(identity.target) == .session
+            && approval.window.revision == rules.revision, "Authorization no longer shared")
+      }
+      secret = try wrapped.unlock(reason: reason, binding: identity.binding, approval: approval)
+    }
+    try PolicyStore.check(rules)
     return try LockedMemory.withOpened(ciphertext, using: secret, binding: identity.binding, use)
   }
 }
@@ -152,6 +165,11 @@ enum SSHKeychain {
   static func remove(_ name: String, confirm fingerprint: String) throws {
     let id = try read(name).identity
     try require(id.fingerprint == fingerprint, "Fingerprint mismatch; nothing removed")
+    // Retire unattended access before removing the ciphertext. A later import
+    // of the same public key must never inherit a persistent capability.
+    try PolicyStore.change("remove automatic signing " + name) { rules in
+      rules.retireCapability(id.target)
+    }
     try check(SecItemDelete(query(name) as CFDictionary))
     guard try !names().contains(name) else { throw Failure("Item still present") }
     out("Removed Keychain copy: " + name)

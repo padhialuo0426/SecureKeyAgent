@@ -44,6 +44,23 @@ secure-key-agent verify "$(secure-key-agent vault-path)/signing.pub" message.txt
 
 签名时按系统提示授权。看到 `Verified · ML-DSA-87` 即表示文件内容与签名匹配。收件人只需要文件、签名和经过核对的公钥。
 
+## 选择密钥策略
+
+| 级别 | 策略 | 行为 |
+|---|---|---|
+| L0 | `auto` | 明确授权后，无需逐次确认。个人密钥默认临时，SSH 可显式选择持久生效 |
+| L1 | `session` | 按终端和密钥限时复用。GPG 签名、解密分别授权 |
+| L2 | `always` | 每次都要求系统授权 |
+| L3 | `deny` | 不弹窗，直接拒绝私钥操作。保留公钥查询与验签 |
+
+**请谨慎使用 L0。** 能访问套接字的其他程序也可能使用它。`ssh lock` 不会停用持久 L0。请先阅读[策略说明](docs/policy.zh-CN.md)。
+
+```sh
+secure-key-agent policy list
+secure-key-agent help policy
+secure-key-agent help completion
+```
+
 ## 减少重复授权
 
 如果你在同一个终端里用 SSH 密钥签署 Git 提交，随后用同一把密钥推送，可以让这两次签名共用一次授权。GPG 则为签名和解密分别计时。
@@ -56,7 +73,7 @@ secure-key-agent verify "$(secure-key-agent vault-path)/signing.pub" message.txt
 
 可选 1、2、5、10、30 分钟。从首次批准开始计时，重复使用不延长时间。切换终端或密钥时需重新授权。同一终端的脚本也可能复用授权，运行不可信命令前请先撤销。SSH 私钥导出始终单独确认。
 
-限时授权需要启动对应的 [SSH](docs/ssh.zh-CN.md) 或 [GPG](docs/gpg.zh-CN.md) 代理。新安装未设置时逐次确认。
+限时授权需要启动对应的 [SSH](docs/ssh.zh-CN.md) 或 [GPG](docs/gpg.zh-CN.md) 代理。新安装默认使用 **L1 session，10 分钟**。详见[密钥策略与命令补全](docs/policy.zh-CN.md)，包括逐把配置、无人值守和直接拒绝。
 
 ## 文档
 

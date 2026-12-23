@@ -75,7 +75,7 @@ secure-key-agent ssh timeout
 secure-key-agent ssh lock
 ```
 
-Fresh installations prompt for every request. You can choose 1, 2, 5, 10, or 30 minutes. Each approval is scoped to the user, controlling terminal, session ID, session leader’s start time, and public key. The prompt shows the key name, short fingerprint, session ID, and duration.
+New installations default to L1 with a fixed 10-minute window. See [Access policies](policy.md). You can choose 1, 2, 5, 10, or 30 minutes. Each approval is scoped to the user, controlling terminal, session ID, session leader’s start time, and public key. The prompt shows the key name, short fingerprint, session ID, and duration.
 
 Different processes in one terminal can share an approval. A new terminal, an ended session, or a caller whose identity cannot be verified requires fresh approval. The timer starts at the first approval and includes time spent asleep. Subsequent requests never extend it.
 

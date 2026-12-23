@@ -6,11 +6,13 @@ import Foundation
 // GnuPG does the signing/decryption. Never log or persist protocol traffic.
 private final class GPGConnection: @unchecked Sendable {
   let client: AgentSocket
+  let grants: TemporaryGrants
   let approvals: GPGApprovals
   let peer: SigningPeer?
   var state = GPGRequest()
   var pending: (GPGScope, SigningAuthorization)?
-  init(_ client: AgentSocket, _ approvals: GPGApprovals) {
+  init(_ client: AgentSocket, _ approvals: GPGApprovals, grants: TemporaryGrants) {
+    self.grants = grants
     self.client = client
     self.approvals = approvals
     if let p = SigningPeer(client), let actual = try? processPath(p.pid),
@@ -31,8 +33,29 @@ private final class GPGConnection: @unchecked Sendable {
     guard let authorizedAction = state.permittedAction else {
       throw Failure("Unclassified GPG operation")
     }
-    guard let operation = state.operation, let session = peer?.session else {
-      try Passphrase.gpg.emit(to: output, reason: authorizedAction.reason, beforeWrite: validate)
+    let rules = try PolicyStore.load()
+    let level = try state.level(rules)
+    func checkCaller() throws {
+      try validate()
+      try PolicyStore.check(rules)
+      if let peer { try require(peer.isCurrent, "GPG caller changed") }
+    }
+    if let operation = state.operation, peer?.isCurrent == true {
+      let target = operation.grips.joined(separator: "+")
+      if try grants.withGrant(
+        target,
+        { approval -> Bool in
+          try Passphrase.gpg.emit(
+            to: output, approval: approval, reason: authorizedAction.reason,
+            beforeWrite: checkCaller)
+          return true
+        }) == true
+      {
+        return
+      }
+    }
+    guard level == .session, let operation = state.operation, let session = peer?.session else {
+      try Passphrase.gpg.emit(to: output, reason: authorizedAction.reason, beforeWrite: checkCaller)
       return
     }
     let scope = GPGScope(terminal: session, operation: operation)
@@ -46,7 +69,7 @@ private final class GPGConnection: @unchecked Sendable {
     let reason = "\(action) · \(key) · SID \(session.sid)\(duration)"
     do {
       try Passphrase.gpg.emit(to: output, approval: pending?.1, reason: reason) {
-        try validate()
+        try checkCaller()
         try require(self.peer?.session == session, "GPG peer changed")
       }
     } catch {
@@ -67,7 +90,12 @@ private final class GPGConnection: @unchecked Sendable {
     try block.withUnsafeBytes { raw in
       try partial.feed(UnsafeRawBufferPointer(rebasing: raw.prefix(n))) { line in
         var result: Bool?
-        if request { try state.command(line) } else { result = try state.reply(line) }
+        if request {
+          try state.command(line)
+          if state.permittedAction != nil { _ = try state.level(PolicyStore.load()) }
+        } else {
+          result = try state.reply(line)
+        }
         try BoundedIO.writeLine(line, to: dest)
         if let result { finish(result) }
       }
@@ -163,15 +191,22 @@ enum GPGProxy {
       try require(Darwin.listen(listener.fd, 16) == 0, "Cannot listen on GPG socket")
     }
     defer { if !activated { unlink(path) } }
+    let grants = TemporaryGrants(gpg: true)
+    let control = try grants.listen()
+    defer {
+      withExtendedLifetime(control) {}
+      unlink(TemporaryGrants.path(true))
+    }
     let pool = GPGApprovals()
     let slots = DispatchSemaphore(value: 16)
     out("GPG agent: " + path)
     while stopping == 0 {
+      grants.prune()
       pool.prune()
       if try !listener.readable() { continue }
       guard let client = try? listener.acceptClient(), slots.wait(timeout: .now()) == .success
       else { continue }
-      let connection = GPGConnection(client, pool)
+      let connection = GPGConnection(client, pool, grants: grants)
       DispatchQueue.global(qos: .userInitiated).async {
         defer { slots.signal() }
         do { try connection.serve() } catch { warn("GPG connection closed") }
