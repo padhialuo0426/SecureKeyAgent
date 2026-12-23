@@ -54,9 +54,9 @@ import Testing
       == (ManagerBuild.production
         ? "/Users/test/.local/share/secure-key-agent"
         : "/Users/test/Library/Application Support/SecureKeyAgent Preview"))
-  #expect(path(home.appendingPathComponent("build/secure-key-agent")) == "/Users/test/build/vault")
+  #expect(path(home.appendingPathComponent("build/ska")) == "/Users/test/build/vault")
   #expect(
-    path(home.appendingPathComponent("build/secure-key-agent-manager")) == "/Users/test/build/vault"
+    path(home.appendingPathComponent("build/skamgr")) == "/Users/test/build/vault"
   )
 }
 

@@ -3,8 +3,13 @@ import KeyModel
 import SwiftUI
 
 struct LibraryAccess: View {
+  let store: Library
   // This only remembers the welcome screen. It grants no Keychain or signing access.
   @AppStorage("openedMainLibrary") private var opened = false
+
+  init(store: Library = Library()) {
+    self.store = store
+  }
 
   var body: some View {
     if ManagerBuild.production && !opened {
@@ -38,7 +43,7 @@ struct LibraryAccess: View {
           .defaultAction)
       }.frame(maxWidth: 440).padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
-      LibraryView()
+      LibraryView(store: store)
     }
   }
 }

@@ -65,7 +65,7 @@ enum SSHAgent {
     try encrypted(identity)
     _ = try helper("askpass")
     let id = try localIdentity()
-    try lock("ssh", wait: waitLock) {
+    try lock("ssh-daemon", wait: waitLock) {
       try FileSigningPool.serve(id, local: true, path: authSocket)
     }
   }

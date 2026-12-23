@@ -8,7 +8,7 @@ Use the sidebar to filter by key type, or use the toolbar search field to find a
 | --- | --- | --- |
 | **OpenSSH** | Server login and Git commit signing | Encrypted OpenSSH files or sealed Keychain entries. FIDO keys require a compatible external security key and provider. |
 | **GnuPG** | OpenPGP certification, signing, authentication, and encryption | Software keys in a dedicated keyring whose unlock secret is bound to this Mac. |
-| **Secure Enclave** | File signing, key agreement, and encapsulation | Only a device-bound handle and public key live on disk; the private key never leaves hardware. |
+| **Secure Enclave** | Hardware SSH auth (P-256), file signing, key agreement, and encapsulation | Only a device-bound handle and public key live on disk; the private key never leaves hardware. |
 
 ## Adding an OpenPGP encryption subkey
 
@@ -26,15 +26,17 @@ Secure Enclave signing keys support **ML-DSA-65**, **ML-DSA-87**, and **P-256**:
 - **Sign:** Select the key, click **Sign File…**, pick the input file, and choose a new location for the detached signature.
 - **Verify:** Select the same key, click **Verify…**, then choose the original file followed by its signature file.
 
-P-256 key agreement and ML-KEM keys offer **Check Key Pair** instead of file signing. Keep in mind that Secure Enclave file signatures use their own native format — they aren't interchangeable with SSH identities or OpenPGP certificates.
+P-256 key agreement and ML-KEM keys offer **Check Key Pair** instead of file signing. **P-256 signing keys** are also exposed directly over the built-in SSH agent (`ecdsa-sha2-nistp256`) — click **Copy SSH Public Key** in the inspector to add them to servers or GitHub while the private key stays inside Secure Enclave. File signatures use their own native detached format.
 
 ## Managing your library
 
 - **Layout & shortcuts:** Drag the vertical divider between the key list and details pane to resize it — SecureKeyAgent remembers your column widths across relaunches. Right-click any key for quick actions, or click the version button at the bottom of the sidebar to open **About** (links to GitHub, the full Apache 2.0 license, and third-party notices).
-- **Import an SSH key:** Turn off the SSH background service first, click the import button in the toolbar, choose an owner-only (`0600`) OpenSSH or PEM private key file (PKCS#1, SEC1 EC, PKCS#8, including Ed25519 PKCS#8), enter its passphrase if encrypted, and confirm its name. Your original file is left untouched — delete it manually once you've verified the imported key.
+- **Import an SSH or GPG key:** Click the import button in the toolbar and switch between **OpenSSH** and **GnuPG**:
+  - **OpenSSH:** Choose an owner-only (`0600`) OpenSSH or PEM private key file (PKCS#1, SEC1 EC, PKCS#8, including Ed25519 PKCS#8), enter its passphrase if encrypted, and confirm its name. Active SSH services pick it up automatically without restarting.
+  - **GnuPG:** Choose an owner-only (`0600`) `.asc` or `.gpg` OpenPGP private key file (with its passphrase if encrypted); SecureKeyAgent re-protects it under your Mac's Secure Enclave passphrase. Original files are always left untouched.
 - **Encrypted backup:** Use **Backup and Restore** in the toolbar to back up a single software key or your entire library. See [Backup and Restore](backup.md).
 - **Export plaintext private key:** Available only for supported software SSH keys. Choose **OpenSSH**, classic **PEM** (RSA / ECDSA), or **PKCS#8** PEM (RSA / ECDSA / Ed25519), type `EXPORT PLAINTEXT`, and complete a separate macOS approval. Anyone who gets that file can use the key with no password and no approval from your Mac. *(When creating a new RSA or ECDSA key, you can also choose OpenSSH, PEM, or PKCS#8 directly in the New Key dialog.)*
-- **Delete a key:** If you're deleting an active SSH identity, stop the SSH service first. Review the fingerprint, type its last 8 characters, and authenticate. Deleting an OpenPGP primary key also removes all of its listed subkeys; deleting a single subkey leaves the primary intact. Remember that local deletion never revokes a public key on remote servers and can permanently lock you out of encrypted data.
+- **Delete a key:** No need to stop the SSH service first — active SSH agents drop deleted identities automatically. Review the fingerprint, type its last 8 characters, and authenticate. Deleting an OpenPGP primary key also removes all of its listed subkeys; deleting a single subkey leaves the primary intact. Remember that local deletion never revokes a public key on remote servers and can permanently lock you out of encrypted data.
 
 ## OpenPGP revocation and renewal
 

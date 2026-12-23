@@ -10,11 +10,14 @@ enum AgentService {
   static let selection = vault.appendingPathComponent("manager-ssh-source")
 
   static func source() throws -> String {
-    guard fm.fileExists(atPath: selection.path) else { return "imported" }
+    guard fm.fileExists(atPath: selection.path) else { return "all" }
     return String(decoding: try PolicyFile.read(selection).0, as: UTF8.self)
   }
 
   static func validateSSH(_ value: String) throws {
+    if value == "all" {
+      return
+    }
     if value == "imported" {
       let names = try SSHKeychain.names()
       try require((1...24).contains(names.count), "Select an SSH key or import an identity first.")
@@ -70,9 +73,10 @@ enum AgentService {
     case .ssh:
       let choice = try source()
       try validateSSH(choice)
+      if choice == "all" { return try UnifiedSSHAgent.serve(waitLock: handoffWait) }
       if choice == "imported" { return try SSHImport.serve(waitLock: handoffWait) }
       if choice == "local:identity" { return try SSHAgent.serve(waitLock: handoffWait) }
-      try lock("ssh", wait: handoffWait) {
+      try lock("ssh-daemon", wait: handoffWait) {
         try NamedSSH.serve(String(choice.dropFirst(6)), at: authSocket)
       }
     case .gpg:

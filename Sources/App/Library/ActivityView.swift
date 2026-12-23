@@ -11,7 +11,7 @@ extension ActivityEntry.Action {
     case .deviceSign: tr("Hardware signature", "硬件签名", "硬體簽名", "ハードウェア署名", "하드웨어 서명")
     case .create: tr("Generate key", "生成密钥", "建立金鑰", "鍵の作成", "키 생성")
     case .verify: tr("Verify key or file", "验证密钥或文件", "驗證金鑰或檔案", "検証", "확인")
-    case .importKey: tr("Import SSH", "导入 SSH", "匯入 SSH", "SSH 読み込み", "SSH 가져오기")
+    case .importKey: tr("Import key", "导入密钥", "匯入金鑰", "鍵の読み込み", "키 가져오기")
     case .publicExport: tr("Read public key", "读取公钥", "讀取公鑰", "公開鍵の読込", "공개 키 읽기")
     case .privateExport: tr("Private export", "导出私钥", "匯出私鑰", "秘密鍵の書き出し", "개인 키 내보내기")
     case .delete: tr("Delete key", "删除密钥", "刪除金鑰", "鍵を削除", "키 삭제")

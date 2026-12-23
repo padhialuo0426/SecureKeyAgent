@@ -47,11 +47,11 @@ for agent in ssh gpg; do
   test "$(plutil -extract ProgramArguments.2 raw "$plist")" = "run"
   test "$(plutil -extract ProgramArguments.3 raw "$plist")" = "$agent"
 done
-for link in secure-key-agent askpass named-askpass job-askpass pinentry; do
+for link in ska secure-key-agent askpass named-askpass job-askpass pinentry; do
   test "$(readlink "$helpers/$link")" = secure-key-agent-manager
 done
-test "$("$helpers/secure-key-agent" vault-path)" = "$HOME/.local/share/secure-key-agent"
-"$helpers/secure-key-agent" security-status
+test "$("$helpers/ska" vault-path)" = "$HOME/.local/share/secure-key-agent"
+"$helpers/ska" security-status
 for file in "$helpers/gpg" "$helpers/gpg-agent" "$app"/Contents/Frameworks/*.dylib; do
   codesign --verify --strict "$file"
   if otool -L "$file" | grep -E '^[[:space:]]+/(opt/homebrew|usr/local)/'; then exit 1; fi

@@ -116,8 +116,15 @@ private struct SplitWidthRestorer: NSViewRepresentable {
           let notify = onRestored
           DispatchQueue.main.async {
             let leadingInset = split.arrangedSubviews[0].safeAreaInsets.left
-            split.setPosition(leadingInset + width, ofDividerAt: 0)
-            split.layoutSubtreeIfNeeded()
+            let target = leadingInset + width
+            let current = split.arrangedSubviews[0].frame.width
+            if abs(current - target) >= 1 {
+              NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0
+                split.setPosition(target, ofDividerAt: 0)
+                split.layoutSubtreeIfNeeded()
+              }
+            }
             notify()
           }
           return
@@ -146,10 +153,12 @@ struct KeyListColumn: View {
       ForEach(store.visible) { key in
         KeyRow(key: key, scheme: scheme, contrast: contrast)
           .tag(key.id)
+          .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10))
           .contextMenu { KeyContextMenu(key: key, store: store) }
       }
     }
     .listStyle(.inset)
+    .environment(\.defaultMinListRowHeight, 48)
     .onChange(of: store.visible.map(\.id)) {
       if let selected = store.selected, !store.visible.contains(where: { $0.id == selected }) {
         store.selected = nil
@@ -249,6 +258,8 @@ private struct KeyRow: View {
         Text(key.name).fontWeight(.medium).lineLimit(1)
         Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }
+      .fixedSize(horizontal: false, vertical: true)
+      .layoutPriority(1)
       Spacer(minLength: 4)
       HStack(spacing: 5) {
         if expiryStatus.warning {
@@ -272,9 +283,11 @@ private struct KeyRow: View {
             .accessibilityLabel(policyName("deny"))
         }
       }
+      .fixedSize()
     }
+    .frame(minHeight: 38, alignment: .center)
     .padding(.leading, key.parent == nil ? 0 : 12)
-    .padding(.vertical, 5)
+    .padding(.vertical, 4)
     .contentShape(.rect)
     .help(key.name + " · " + key.algorithm)
   }

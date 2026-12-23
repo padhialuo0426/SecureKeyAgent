@@ -35,7 +35,7 @@ enum KeyRemoval {
       var targets = [target]
       switch key.protection {
       case "ssh":
-        try lock("ssh") {
+        try lock("ssh-mutate", wait: 2.0) {
           try check()
           try SSHKeychain.remove(key.name, confirm: key.fingerprint)
         }
@@ -60,7 +60,7 @@ enum KeyRemoval {
       case "local", "native":
         let local = key.protection == "local"
         targets = [local ? "local/identity" : "native/signing"]
-        try lock(local ? "ssh" : "native") {
+        try lock(local ? "ssh-mutate" : "native", wait: 2.0) {
           try check()
           let files =
             local

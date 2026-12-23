@@ -17,12 +17,6 @@ struct KeyAction: Identifiable {
   }
   var blocked: String? {
     if kind == .delete {
-      if key.provider == .ssh && key.temporaryAvailable == true {
-        return tr(
-          "Stop SSH in Background Services before deleting an active identity.",
-          "请先在“后台服务”停用 SSH，再删除正在提供的密钥。", "請先在背景服務停用 SSH。", "SSH サービスを先に停止してください。",
-          "먼저 SSH 서비스를 중지하세요.")
-      }
       return nil
     }
     if key.hasPrivateMaterial == false {

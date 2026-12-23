@@ -4,10 +4,12 @@ import SwiftUI
 
 @main struct KeyManagerApp: App {
   @Environment(\.openWindow) private var openWindow
+  @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
+  @ViewState private var store = Library()
   private let updates = UpdateCenter.shared
   var body: some Scene {
     Window("SecureKeyAgent", id: "library") {
-      LibraryAccess().frame(minWidth: 880, minHeight: 560)
+      LibraryAccess(store: store).frame(minWidth: 880, minHeight: 560)
         .disabled(updates.busy)
         .onChange(of: updates.showWindow, initial: true) {
           if updates.showWindow {
@@ -21,7 +23,23 @@ import SwiftUI
           NSApp.activate()
         }
     }.defaultSize(width: 1040, height: 690)
-      .commands { AboutCommands() }
+      .commands {
+        AboutCommands()
+        CommandGroup(after: .toolbar) {
+          Toggle(
+            tr("Show in Menu Bar", "在菜单栏显示", "在選單列顯示", "メニューバーに表示", "메뉴 막대에 표시"),
+            isOn: $showMenuBarExtra
+          )
+        }
+      }
+    MenuBarExtra(
+      "SecureKeyAgent",
+      systemImage: store.keys.contains(where: { $0.level == "auto" }) ? "lock.open.fill" : "key.fill",
+      isInserted: $showMenuBarExtra
+    ) {
+      MenuBarContent(store: store, showMenuBarExtra: $showMenuBarExtra)
+    }
+    .menuBarExtraStyle(.menu)
     #if SECURE_KEY_MANAGER && !INTEGRATION_FIXTURE
       Window(UpdateView.title, id: "updates") { UpdateView(center: updates) }
         .windowResizability(.contentSize)
@@ -221,6 +239,13 @@ struct LibraryView: View {
             .tint(.slateAccent)
           }
         }
+      .searchable(
+        text: $model.search,
+        placement: .toolbar,
+        prompt: tr("Name, algorithm, fingerprint", "名称、算法、指纹", "名稱、演算法、指紋", "名前、方式、指紋", "이름, 알고리즘, 지문")
+      )
+      .searchPresentationToolbarBehavior(.avoidHidingContent)
+      .background { ToolbarSearchStabilizer() }
     }
     .navigationSplitViewStyle(.balanced)
     .onKeyPress(.escape) {
@@ -228,11 +253,6 @@ struct LibraryView: View {
       store.selected = nil
       return .handled
     }
-    .searchable(
-      text: $model.search,
-      placement: .toolbar,
-      prompt: tr("Name, algorithm, fingerprint", "名称、算法、指纹", "名稱、演算法、指紋", "名前、方式、指紋", "이름, 알고리즘, 지문")
-    )
     .disabled(store.busy)
     .onAppear {
       UpdateCenter.shared.library = store
@@ -261,6 +281,38 @@ struct LibraryView: View {
       Button("OK") { store.problem = nil }
     } message: {
       Text(store.problem ?? "")
+    }
+  }
+}
+
+private struct ToolbarSearchStabilizer: NSViewRepresentable {
+  func makeNSView(context: Context) -> StabilizerView { StabilizerView() }
+  func updateNSView(_ nsView: StabilizerView, context: Context) { nsView.stabilize() }
+
+  final class StabilizerView: NSView {
+    private weak var configuredField: NSSearchField?
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      guard window != nil else { return }
+      DispatchQueue.main.async { [weak self] in self?.stabilize() }
+    }
+
+    func stabilize() {
+      guard let toolbar = window?.toolbar,
+        let searchItem = toolbar.items.compactMap({ $0 as? NSSearchToolbarItem }).first
+      else { return }
+      let field = searchItem.searchField
+      guard configuredField !== field else { return }
+      configuredField = field
+      searchItem.preferredWidthForSearchField = 220
+      if searchItem.visibilityPriority.rawValue < NSToolbarItem.VisibilityPriority.high.rawValue {
+        searchItem.visibilityPriority = .high
+      }
+      field.setContentCompressionResistancePriority(.required, for: .horizontal)
+      let minWidth = field.widthAnchor.constraint(greaterThanOrEqualToConstant: 180)
+      minWidth.priority = .defaultHigh
+      minWidth.isActive = true
     }
   }
 }
@@ -392,6 +444,19 @@ struct Inspector: View {
           Label(PrivateExportView.unavailable, systemImage: "info.circle").font(.callout)
             .foregroundStyle(.secondary)
         }
+        if key.supportsEnclaveSSH {
+          Label(
+            tr(
+              "Available over SSH agent (ecdsa-sha2-nistp256). Private key never leaves Secure Enclave.",
+              "已直接接入 SSH 代理（ecdsa-sha2-nistp256），私钥永不离开安全隔区。",
+              "已直接接入 SSH 代理（ecdsa-sha2-nistp256），私鑰永不離開安全隔離區。",
+              "SSH エージェント（ecdsa-sha2-nistp256）で利用可能。秘密鍵は Secure Enclave 外に出ません。",
+              "SSH 에이전트(ecdsa-sha2-nistp256)에서 사용 가능. 개인 키는 Secure Enclave 밖으로 나가지 않습니다."),
+            systemImage: "cpu"
+          )
+          .font(.callout)
+          .foregroundStyle(.secondary)
+        }
         if key.provider == .ssh {
           Button(Library.krlTitle, systemImage: "key.slash") { store.exportKRL(key) }
             .buttonStyle(.bordered)
@@ -435,9 +500,21 @@ struct Inspector: View {
   }
 
   @ViewBuilder private var exportButtons: some View {
+    if key.provider == .ssh || key.provider == .gpg || key.supportsEnclaveSSH {
+      Button(
+        key.supportsEnclaveSSH
+          ? tr("Copy SSH Public Key", "复制 SSH 公钥", "複製 SSH 公鑰", "SSH 公開鍵をコピー", "SSH 공개 키 복사")
+          : tr("Copy Public Key", "复制公钥", "複製公開金鑰", "公開鍵をコピー", "공개 키 복사"),
+        systemImage: "doc.on.doc"
+      ) {
+        store.copyPublic(key)
+      }.buttonStyle(.borderedProminent).tint(.slateAccent).fixedSize()
+    }
     Button(tr("Export Public Key…", "导出公钥…", "匯出公開金鑰…", "公開鍵を書き出す…", "공개 키 내보내기…")) {
       store.exportKey(key)
-    }.buttonStyle(.borderedProminent).tint(.slateAccent).fixedSize()
+    }
+    .buttonStyle(.bordered)
+    .fixedSize()
     if key.provider == .ssh || key.hardwareBound {
       Button(PrivateExportView.title) { store.exporting = key }
         .buttonStyle(.bordered).disabled(!key.canExportPlaintext).fixedSize()

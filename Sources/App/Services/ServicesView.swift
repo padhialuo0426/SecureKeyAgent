@@ -42,7 +42,7 @@ struct ServicesView: View {
   @ViewState private var controller = ServiceController()
   @ViewState private var diagnostics = [BackgroundAgent: ServiceDiagnostic]()
   private var states: [BackgroundAgent: AgentState] { diagnostics.mapValues(\.state) }
-  @ViewState private var source = "imported"
+  @ViewState private var source = "all"
   @ViewState private var busy = false
   @ViewState private var problem: String?
   @ViewState private var copied = false
@@ -56,7 +56,7 @@ struct ServicesView: View {
   }
   private var hasImported: Bool { store.keys.contains { $0.protection == "ssh" } }
   private var selectedExists: Bool {
-    source == "imported" ? hasImported : choices.contains { $0.id == source }
+    source == "all" || (source == "imported" ? hasImported : choices.contains { $0.id == source })
   }
 
   var body: some View {
@@ -95,11 +95,26 @@ struct ServicesView: View {
             }
             if agent == .ssh {
               Picker(tr("Identities", "提供密钥", "提供金鑰", "鍵", "키"), selection: $source) {
-                Text(tr("Imported keys", "已导入的密钥", "已匯入的金鑰", "読み込み済み", "가져온 키")).tag("imported")
+                Text(
+                  tr(
+                    "All SSH & Secure Enclave keys", "全部 SSH 与安全隔区密钥", "全部 SSH 與安全隔離區金鑰",
+                    "すべての SSH・Secure Enclave 鍵", "모든 SSH 및 Secure Enclave 키")
+                ).tag("all")
+                Text(tr("Imported keys only", "仅已导入的密钥", "僅已匯入的金鑰", "読み込み済みのみ", "가져온 키만"))
+                  .tag("imported")
                 ForEach(choices) { key in Text(key.name + " · " + key.algorithm).tag(key.id) }
               }
               .disabled(states[agent] != .off)
-              if states[agent] == .running {
+              if states[agent] == .running && source == "all" {
+                Text(
+                  tr(
+                    "New, imported, and deleted SSH keys take effect automatically.",
+                    "新增、导入或删除 SSH 密钥会自动生效，无需重启服务。",
+                    "新增、匯入或刪除 SSH 金鑰會自動生效，無需重啟服務。",
+                    "追加・読み込み・削除した SSH 鍵は自動的に反映されます。",
+                    "추가·가져오기·삭제한 SSH 키는 자동으로 반영됩니다.")
+                ).font(.callout).foregroundStyle(.secondary)
+              } else if states[agent] == .running {
                 Text(
                   tr(
                     "Disable SSH before changing identities.", "切换密钥来源前请先停用 SSH。", "切換金鑰前請先停用 SSH。",
@@ -296,13 +311,9 @@ struct ServicesView: View {
       if let selectionOutcome = await selectionResult {
         switch selectionOutcome {
         case .success(let saved):
-          let validTags = Set(["imported"] + choices.map(\.id))
+          let validTags = Set(["all", "imported"] + choices.map(\.id))
           if !validTags.contains(saved) {
-            source = hasImported ? "imported" : (choices.first?.id ?? "imported")
-          } else if states[.ssh] == .off && saved == "imported" && !hasImported,
-            let first = choices.first
-          {
-            source = first.id
+            source = "all"
           } else {
             source = saved
           }

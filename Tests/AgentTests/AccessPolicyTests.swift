@@ -52,7 +52,7 @@ import Testing
   for topic in Help.topics {
     for lang in PromptLanguage.allCases {
       let text = Help.render(topic, language: lang)
-      #expect(text.contains("secure-key-agent " + (topic == "diagnostics" ? "probe" : topic)))
+      #expect(text.contains("ska " + (topic == "diagnostics" ? "probe" : topic)))
       #expect(!text.contains("_sign") && !text.contains("automatic"))
     }
   }
@@ -105,7 +105,7 @@ import Testing
 @Test func completionScriptsHaveNoStateChangingCommands() throws {
   for shell in Completion.shells {
     let script = try Completion.script(shell)
-    #expect(script.contains("secure-key-agent _complete"))
+    #expect(script.contains("ska _complete"))
     #expect(!script.contains("eval ") && !script.contains("policy set"))
   }
   #expect(throws: Failure.self) { try Completion.script("unknown") }

@@ -229,6 +229,10 @@ enum PolicyConsent {
         fm.fileExists(atPath: vault.appendingPathComponent("fixture-approved").path),
         "Fixture denied")
     #else
+      if TerminalAuth.isInteractiveTTY {
+        try TerminalAuth.verifyOwnerPassword(reason: reason)
+        return
+      }
       let key = try WrappingKey(accessControl: policy())
       let pair = try key.publicKey.encapsulate()
       let result = try authorize(reason) {

@@ -210,7 +210,17 @@ extension UpdatePackage {
     guard let current = AppVersion("\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"),
       current >= minimum
     else { throw UpdateError.bundle }
-    for name in ["MacOS/KeyManager", "Helpers/secure-key-agent-manager"] {
+    // Support both legacy secure-key-agent-manager and future skamgr helper names
+    // so 1.4.0 can seamlessly OTA-upgrade to skamgr in a subsequent release.
+    let helperCandidates = ["secure-key-agent-manager", "skamgr"]
+    guard
+      let helperName = helperCandidates.first(where: { candidate in
+        let url = contents.appendingPathComponent("Helpers/" + candidate)
+        return url.resolvingSymlinksInPath().standardizedFileURL.path == url.standardizedFileURL.path
+          && FileManager.default.isExecutableFile(atPath: url.path)
+      })
+    else { throw UpdateError.bundle }
+    for name in ["MacOS/KeyManager", "Helpers/" + helperName] {
       let exe = contents.appendingPathComponent(name)
       guard exe.resolvingSymlinksInPath().standardizedFileURL.path == exe.standardizedFileURL.path,
         FileManager.default.isExecutableFile(atPath: exe.path)
@@ -224,9 +234,9 @@ extension UpdatePackage {
         let job = try PropertyListSerialization.propertyList(
           from: Data(contentsOf: plist), format: nil) as? [String: Any],
         job["Label"] as? String == agent.label,
-        job["BundleProgram"] as? String == "Contents/Helpers/secure-key-agent-manager",
+        job["BundleProgram"] as? String == "Contents/Helpers/" + helperName,
         job["ProgramArguments"] as? [String] == [
-          "secure-key-agent-manager", "_service", "run", agent.rawValue,
+          helperName, "_service", "run", agent.rawValue,
         ]
       else { throw UpdateError.bundle }
     }

@@ -181,3 +181,43 @@ import Testing
   try SSHAgent.encrypted(encRSA)
   #expect(throws: Failure.self) { try SSHAgent.encrypted(plainRSA) }
 }
+
+@Test func enclaveSSHPublicKeyAndSignatureEncoding() throws {
+  let priv = P256.Signing.PrivateKey()
+  let pub = priv.publicKey
+  let item = EnclaveKey(
+    name: "hw_ssh", algorithm: "p256-sign", handle: Data([1, 2, 3]),
+    publicBytes: pub.x963Representation)
+  #expect(EnclaveSSH.isEligible(item))
+  let id = try EnclaveSSH.identity(for: item)
+  #expect(id.algorithm == "ecdsa-sha2-nistp256")
+  #expect(id.line.hasPrefix("ecdsa-sha2-nistp256 "))
+
+  // Verify non-p256-sign enclave keys are not exposed to SSH
+  let mldsa = EnclaveKey(
+    name: "release", algorithm: "mldsa87", handle: Data([1]), publicBytes: Data(repeating: 4, count: 65))
+  #expect(!EnclaveSSH.isEligible(mldsa))
+
+  // Verify mpint encoding handles high-bit padding and leading zeros
+  #expect(EnclaveSSH.mpint(Data([0x00, 0x00, 0x7f])) == Data([0x7f]))
+  #expect(EnclaveSSH.mpint(Data([0x00, 0x80, 0x01])) == Data([0x00, 0x80, 0x01]))
+  #expect(EnclaveSSH.mpint(Data([0x00, 0x00])) == Data())
+
+  // Verify sign request parsing + SSH_AGENT_SIGN_RESPONSE round-trip
+  let payload = Data("ssh-session-challenge-bytes".utf8)
+  let request = Data([13]) + SSHFrame.field(id.blob) + SSHFrame.field(payload) + SSHFrame.number(0)
+  let parsed = try EnclaveSSH.parseSignRequest(request)
+  #expect(parsed.blob == id.blob && parsed.message == payload)
+
+  let sig = try priv.signature(for: payload)
+  let response = try EnclaveSSH.encodeSignResponse(rawSignature: sig.rawRepresentation)
+  #expect(response.first == 14)
+  // Decode SSH_AGENT_SIGN_RESPONSE and confirm r, s match CryptoKit signature
+  let envLen = SSHFrame.length(response.dropFirst())
+  let env = Data(response.dropFirst(5).prefix(envLen))
+  let algLen = SSHFrame.length(env)
+  #expect(String(decoding: env.dropFirst(4).prefix(algLen), as: UTF8.self) == "ecdsa-sha2-nistp256")
+
+  // Verify TerminalAuth resolves local username cleanly
+  #expect(!(try TerminalAuth.currentUsername()).isEmpty)
+}

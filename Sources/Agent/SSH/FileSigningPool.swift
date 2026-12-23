@@ -6,22 +6,23 @@ import Foundation
 /// One file identity per listener. Retain only owner authentication contexts,
 /// scoped by the actual controlling terminal, never a loaded key or its passphrase.
 final class FileSigningPool: @unchecked Sendable {
-  let grants = TemporaryGrants(gpg: false)
+  let grants: TemporaryGrants
   private let id: SSHIdentity
   private let local: Bool
   private let mutex = NSLock()
   private var sessions = [TerminalSession: SigningAuthorization]()
 
-  init(id: SSHIdentity, local: Bool) {
+  init(id: SSHIdentity, local: Bool, grants: TemporaryGrants = TemporaryGrants(gpg: false)) {
     self.id = id
     self.local = local
+    self.grants = grants
   }
   func sessionSummary() -> LiveSessions {
     prune()
     let entries = mutex.withLock { sessions.values.compactMap { $0.deadline.summary("sign") } }
     return [local ? "local/identity" : id.namedTarget: entries]
   }
-  private func prune() {
+  func prune() {
     grants.prune()
     guard !mutex.withLock({ sessions.isEmpty }) else { return }
     let window = SigningWindow.current()
@@ -51,7 +52,7 @@ final class FileSigningPool: @unchecked Sendable {
     }
   }
 
-  private func sign(_ packet: Data, peer: SigningPeer?) throws -> Data {
+  func sign(_ packet: Data, peer: SigningPeer?) throws -> Data {
     let rules = try PolicyStore.load()
     let key = try ProtectedIdentity.ssh(id, local: local)
     try rules.permit(key.target)

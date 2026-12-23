@@ -126,6 +126,123 @@ final class TemporaryGrants: @unchecked Sendable {
     guard answer.first == 6 else { throw Failure("Automatic approval refused") }
     return String(decoding: answer.dropFirst(), as: UTF8.self)
   }
+  func listenDynamic(
+    entries: @escaping @Sendable () -> [UnifiedSSHAgent.Entry],
+    sessions: @escaping @Sendable () -> LiveSessions = { [:] }
+  ) throws -> AgentSocket {
+    let path = Self.path(gpg)
+    var st = stat()
+    if lstat(path, &st) == 0 {
+      try require(
+        st.st_uid == getuid() && st.st_mode & S_IFMT == S_IFSOCK && unlink(path) == 0,
+        "Unsafe control socket")
+    }
+    let socket = try AgentSocket()
+    try socket.attach(path, listening: true)
+    try require(Darwin.listen(socket.fd, 4) == 0, "Cannot listen for policy updates")
+    let slots = DispatchSemaphore(value: 2)
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      while stopping == 0, self != nil {
+        guard (try? socket.readable()) == true, let c = try? socket.acceptClient(),
+          slots.wait(timeout: .now()) == .success
+        else { continue }
+        guard let server = self else {
+          slots.signal()
+          return
+        }
+        DispatchQueue.global().async {
+          defer { slots.signal() }
+          do {
+            try server.handleDynamic(c, entries: entries(), sessions: sessions)
+          } catch {
+            try? c.sendPacket(Data([5]))
+          }
+        }
+      }
+    }
+    return socket
+  }
+
+  private func handleDynamic(
+    _ c: AgentSocket, entries: [UnifiedSSHAgent.Entry], sessions: () -> LiveSessions
+  ) throws {
+    guard let peer = SigningPeer(c), peer.isCurrent, try peer.identity.matchesCurrentBuild() else {
+      throw Failure("Unexpected policy caller")
+    }
+    let request = String(decoding: try c.packet(timeout: 3), as: UTF8.self)
+    if request == "sessions" {
+      try c.sendPacket(Data([6]) + JSONEncoder().encode(sessions()))
+      return
+    }
+    if request == "targets" {
+      let names: [String] = entries.compactMap { entry in
+        switch entry {
+        case .keychain(let id): id.target
+        case .named(let id): id.namedTarget
+        case .local: "local/identity"
+        case .enclave(let item, _): item.target
+        }
+      }
+      try c.sendPacket(Data([6]) + Data(names.joined(separator: "\n").utf8))
+      return
+    }
+    if request == "list" {
+      prune()
+      let names = mutex.withLock { grants.keys.sorted().joined(separator: "\n") }
+      try c.sendPacket(Data([6]) + Data(names.utf8))
+      return
+    }
+    let requested = try Self.requestedKey(request)
+    let rules = try PolicyStore.load()
+    let session = peer.session
+    if session == nil { try DesktopGrant.verifyParent(of: peer.pid) }
+    guard let window else { throw Failure("No authorization window") }
+    let grant = SigningAuthorization(
+      window, pid: session?.sid ?? peer.pid, gpg: false, temporary: true)
+    let label: String
+    let key: String
+    let envelope: Envelope
+    let binding: Data
+    if requested == "local:identity" {
+      let item = try SSHAgent.localIdentity()
+      let protectedKey = try ProtectedIdentity.ssh(item, local: true)
+      key = protectedKey.target
+      try rules.permit(key)
+      label = item.name + " " + item.fingerprint
+      envelope = protectedKey.owner
+      binding = protectedKey.domain
+    } else if requested.hasPrefix("named:") {
+      let name = String(requested.dropFirst(6))
+      let item = try NamedSSH.read(name)
+      let protectedKey = try ProtectedIdentity.ssh(item, local: false)
+      key = protectedKey.target
+      try rules.permit(key)
+      label = item.name + " " + item.fingerprint
+      envelope = protectedKey.owner
+      binding = protectedKey.domain
+    } else {
+      let item = try SSHKeychain.read(requested)
+      try rules.permit(item.identity.target)
+      try require(rules.effective(item.identity.target) != .auto, "Persistent grant already active")
+      label = item.identity.name + " " + item.identity.fingerprint
+      key = item.identity.target
+      envelope = item.wrapped
+      binding = item.identity.binding
+    }
+    _ = try envelope.unlockFile(
+      reason: Automation.prompt(label, persistent: false), binding: binding, approval: grant)
+    grant.context.interactionNotAllowed = true
+    try grant.check()
+    try require(peer.isCurrent && peer.session == session, "Session changed")
+    if session == nil { try DesktopGrant.verifyParent(of: peer.pid) }
+    try PolicyStore.check(rules)
+    mutex.withLock { grants[key] = grant }
+    do { try c.sendPacket(Data([6]) + Data(key.utf8)) } catch {
+      mutex.withLock { if grants[key] === grant { grants[key] = nil } }
+      throw error
+    }
+  }
+
   func listen(
     allowed: [SSHIdentity] = [], file: SSHIdentity? = nil, local: Bool = false,
     sessions: @escaping @Sendable () -> LiveSessions = { [:] }

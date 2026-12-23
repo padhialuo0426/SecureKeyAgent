@@ -185,6 +185,17 @@ enum KeyManagerCLI {
       let bytes = try exported(entry)
       try require(!bytes.isEmpty, "No public material")
       try FileHandle.standardOutput.write(contentsOf: bytes)
+    case "ssh-public" where a.count == 2:
+      if a[1].hasPrefix("enclave:") {
+        let item = try EnclaveKey.read(String(a[1].dropFirst(8)))
+        out(try EnclaveSSH.publicLine(for: item))
+      } else {
+        guard let entry = try inventory().keys.first(where: { $0.id == a[1] && $0.provider == .ssh })
+        else { throw Failure("SSH key not found") }
+        let bytes = try exported(entry)
+        try require(!bytes.isEmpty, "No public material")
+        try FileHandle.standardOutput.write(contentsOf: bytes)
+      }
     case "ssh" where (4...5).contains(a.count):
       guard let size = Int(a[3]) else { throw Failure("Invalid size") }
       let format: KeyInfo.PrivateExportFormat

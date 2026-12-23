@@ -84,7 +84,7 @@ enum SSHImport {
     handleShutdown()
     try SSHIdentity.validateName(name)
     try secureDirectory(vault)
-    try lock("ssh") {
+    try lock("ssh-mutate", wait: 2.0) {
       let names = try SSHKeychain.names()
       try require(
         names.count < 24 && !names.contains(name), "Name already exists or 24-key limit reached")
@@ -110,6 +110,22 @@ enum SSHImport {
             }
           }
           if !PEMKey.isPlaintext(raw) {
+            if TerminalAuth.isInteractiveTTY {
+              let t = PromptLanguage.current.text
+              let prompt = t(
+                "Passphrase for \(name): ", "请输入 \(name) 的私钥口令：", "請輸入 \(name) 的私鑰口令：",
+                "\(name) のパスフレーズ: ", "\(name)의 암호: ")
+              return try TerminalAuth.withPromptedSecret(prompt: prompt) { secret in
+                try require(!secret.isEmpty, "Empty passphrase")
+                var normalized = try PEMKey.convertWithKeygen(
+                  raw, to: "openssh", passphrase: secret)
+                defer { normalized.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
+                return try LockedMemory.withBytes(count: normalized.count) { buf in
+                  normalized.copyBytes(to: buf)
+                  return try sealMaterial(buf)
+                }
+              }
+            }
             throw Failure("This private key is encrypted. Enter its passphrase to import.")
           }
           if var edOpenSSH = PEMKey.ed25519PKCS8ToOpenSSH(raw) {
@@ -203,7 +219,7 @@ enum SSHImport {
     case "public" where args.count == 2: out(try SSHKeychain.read(args[1]).identity.line)
     case "remove" where args.count == 3:
       try secureDirectory(vault)
-      try lock("ssh") { try SSHKeychain.remove(args[1], confirm: args[2]) }
+      try lock("ssh-mutate", wait: 2.0) { try SSHKeychain.remove(args[1], confirm: args[2]) }
     case "serve":
       try serve(Array(args.dropFirst()))
     case "_sign" where args.count == 2 || args.count == 4:
@@ -215,7 +231,7 @@ enum SSHImport {
 
   static func serve(_ namesArg: [String] = [], waitLock: Double = 0) throws {
     try secureDirectory(vault)
-    try lock("ssh", wait: waitLock) {
+    try lock("ssh-daemon", wait: waitLock) {
       let names = namesArg.isEmpty ? try SSHKeychain.names() : namesArg
       try require(
         !names.isEmpty && names.count <= 24 && Set(names).count == names.count,

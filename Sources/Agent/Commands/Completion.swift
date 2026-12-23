@@ -116,7 +116,7 @@ enum Completion {
     case "gpg":
       if args.isEmpty {
         return [
-          "init", "serve", "timeout", "lock", "--list-keys", "--list-secret-keys", "--sign",
+          "init", "import", "serve", "timeout", "lock", "--list-keys", "--list-secret-keys", "--sign",
           "--decrypt", "--encrypt", "--verify",
         ]
       }
@@ -153,34 +153,34 @@ enum Completion {
     switch shell {
     case "zsh":
       return #"""
-        #compdef secure-key-agent
-        _secure_key_agent() {
+        #compdef ska
+        _ska() {
           local -a opts prefix
           if (( CURRENT > 2 )); then prefix=("${(@)words[2,CURRENT-1]}"); else prefix=(); fi
-          opts=("${(@f)$(secure-key-agent _complete "${prefix[@]}" 2>/dev/null)}")
+          opts=("${(@f)$(ska _complete "${prefix[@]}" 2>/dev/null)}")
           if [[ -n "$opts[1]" ]]; then compadd -- "${opts[@]}"; else _files; fi
         }
-        compdef _secure_key_agent secure-key-agent
+        compdef _ska ska
         """#
     case "bash":
       return #"""
-        _secure_key_agent() {
+        _ska() {
           local item cur="${COMP_WORDS[COMP_CWORD]}"
           COMPREPLY=()
           while IFS= read -r item; do
             [[ -n "$item" && "$item" == "$cur"* ]] && COMPREPLY+=("$item")
-          done < <(secure-key-agent _complete "${COMP_WORDS[@]:1:COMP_CWORD-1}" 2>/dev/null)
+          done < <(ska _complete "${COMP_WORDS[@]:1:COMP_CWORD-1}" 2>/dev/null)
         }
-        complete -o default -F _secure_key_agent secure-key-agent
+        complete -o default -F _ska ska
         """#
     case "fish":
       return #"""
-        function __secure_key_agent
+        function __ska
             set -l args (commandline -opc)
             set -e args[1]
-            command secure-key-agent _complete $args 2>/dev/null
+            command ska _complete $args 2>/dev/null
         end
-        complete -c secure-key-agent -a '(__secure_key_agent)'
+        complete -c ska -a '(__ska)'
         """#
     default: throw Failure("Choose zsh, bash or fish")
     }

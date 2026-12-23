@@ -92,7 +92,7 @@ enum Backend {
     let bundle = Bundle.main.bundleURL
     return bundle.pathExtension == "app"
       ? bundle.appendingPathComponent("Contents/Helpers/" + ManagerBuild.helper)
-      : bundle.appendingPathComponent("secure-key-agent")
+      : bundle.appendingPathComponent("ska")
   }
   static func checkedTool() throws -> URL {
     let url = tool
@@ -392,6 +392,31 @@ struct Draft: Identifiable {
       self.notice = tr("Completed", "操作成功", "操作成功", "完了しました", "완료됨")
     }
   }
+  func importGPG(path: String, passphrase: String?) {
+    guard let passphrase, !passphrase.isEmpty else {
+      perform(["gpg", "import", path])
+      return
+    }
+    run {
+      _ = try await Backend.send(
+        ["gpg", "import", path, "--passphrase-stdin"], password: passphrase)
+      try await self.reloadAfterChange()
+      self.filter = .gpg
+      self.search = ""
+      self.notice = tr("Completed", "操作成功", "操作成功", "完了しました", "완료됨")
+    }
+  }
+  func lockAll() {
+    run {
+      _ = try? await self.call(["ssh", "lock"])
+      _ = try? await self.call(["gpg", "lock"])
+      await self.hardware.closeAll()
+      try await self.reloadAfterChange()
+      self.notice = tr(
+        "All temporary approvals ended", "已撤销全部临时授权", "已撤銷全部暫時授權",
+        "一時承認をすべて終了しました", "모든 임시 승인이 종료됨")
+    }
+  }
   func perform(_ args: [String]) {
     run {
       do { _ = try await self.call(args) } catch {
@@ -403,6 +428,9 @@ struct Draft: Identifiable {
         self.filter = .ssh
         self.search = ""
         self.selected = "ssh:" + args[2]
+      } else if args.starts(with: ["gpg", "import"]) {
+        self.filter = .gpg
+        self.search = ""
       }
       if args.first == "_certificate" && args[1] != "export" {
         self.notice = tr(
@@ -420,11 +448,12 @@ struct Draft: Identifiable {
   }
   func copyPublic(_ key: KeyInfo) {
     run {
-      let data = try await self.call(["keys", "public", key.id])
+      let args = key.supportsEnclaveSSH ? ["keys", "ssh-public", key.id] : ["keys", "public", key.id]
+      let data = try await self.call(args)
       guard let text = String(data: data, encoding: .utf8), !text.isEmpty else {
         throw RequestError("Public key is not text")
       }
-      self.copy(text)
+      self.copy(text.trimmingCharacters(in: .newlines))
     }
   }
   static var krlTitle: String {

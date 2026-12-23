@@ -7,12 +7,12 @@ enum Help {
     let t = language.text
     var lines = [
       "SecureKeyAgent · macOS",
-      t("Usage", "用法", "用法", "使い方", "사용법") + "  secure-key-agent <command> [args]",
+      t("Usage", "用法", "用法", "使い方", "사용법") + "  ska <command> [args]",
     ]
     func group(_ name: String, _ summary: String, _ items: [String]) {
       guard topic == nil || topic == name else { return }
       lines += ["", "\(name)  ·  " + summary]
-      lines += items.map { "  secure-key-agent " + $0 }
+      lines += items.map { "  ska " + $0 }
     }
     group(
       "keys", t("Generate and inspect keys", "生成和查看密钥", "產生和檢視金鑰", "鍵の生成と確認", "키 생성 및 조회"),
@@ -77,7 +77,10 @@ enum Help {
       t(
         "GnuPG · separate approvals for signing and decryption", "GnuPG · 签名与解密独立授权",
         "GnuPG · 簽署與解密分別授權", "GnuPG · 署名と復号を個別に承認", "GnuPG · 서명과 복호화 별도 승인"),
-      ["gpg init", "gpg serve", "gpg timeout [1|2|5|10|30]", "gpg lock", "gpg ARGS..."])
+      [
+        "gpg init", "gpg import PRIVATE_KEY_FILE", "gpg serve", "gpg timeout [1|2|5|10|30]",
+        "gpg lock", "gpg ARGS...",
+      ])
     if topic == "ssh" || topic == "gpg" {
       let cmd = topic!
       lines += [
@@ -89,7 +92,7 @@ enum Help {
           + t(
             "Revoke temporary grants. Persistent auto stays active.", "撤销临时授权，不停用持久 auto。",
             "撤銷暫時授權，持久 auto 仍有效。", "一時承認のみ取り消します。", "임시 승인만 취소합니다."),
-        "  " + t("Example", "示例", "範例", "例", "예시") + "  secure-key-agent " + cmd + " timeout 10",
+        "  " + t("Example", "示例", "範例", "例", "예시") + "  ska " + cmd + " timeout 10",
       ]
     }
     group(
@@ -127,9 +130,9 @@ enum Help {
           "固定長は 0。期限は 0 または数字に d、w、m、y を付けます。方式は keys catalog を参照。",
           "고정 길이는 0, 만료는 0 또는 숫자와 d, w, m, y를 사용하세요. 알고리즘은 keys catalog에서 확인하세요.")
         lines += [
-          "", header, "  secure-key-agent keys ssh demo ed25519 0",
-          "  secure-key-agent keys enclave files mldsa87",
-          "  secure-key-agent keys gpg 'Demo <demo@example.invalid>' ed25519 0 cert,sign 1y",
+          "", header, "  ska keys ssh demo ed25519 0",
+          "  ska keys enclave files mldsa87",
+          "  ska keys gpg 'Demo <demo@example.invalid>' ed25519 0 cert,sign 1y",
         ]
       case "policy":
         detail = t(
@@ -138,8 +141,8 @@ enum Help {
           "保護を緩めるには認証が必要です。L0 は文字入力でも確認します。個別設定が優先されます。",
           "보호 수준을 낮추려면 시스템 인증이 필요합니다. L0는 확인 문구도 필요합니다. 키별 규칙이 우선합니다.")
         lines += [
-          "", header, "  secure-key-agent policy set ssh demo always",
-          "  secure-key-agent policy reset ssh demo",
+          "", header, "  ska policy set ssh demo always",
+          "  ska policy reset ssh demo",
         ]
       case "completion":
         detail = t(
@@ -148,9 +151,9 @@ enum Help {
           "使用中のシェルで実行します。zsh では先に compinit を初期化してください。",
           "셸에 맞는 명령을 실행하세요. zsh는 먼저 compinit을 초기화하세요.")
         lines += [
-          "", "  zsh   source <(secure-key-agent completion zsh)",
-          "  bash  source <(secure-key-agent completion bash)",
-          "  fish  secure-key-agent completion fish | source",
+          "", "  zsh   source <(ska completion zsh)",
+          "  bash  source <(ska completion bash)",
+          "  fish  ska completion fish | source",
         ]
       case "ssh":
         detail = t(

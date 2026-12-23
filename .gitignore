@@ -35,3 +35,6 @@ id_*
 
 # Personal library backups
 *.skalibrary
+
+# Local promotional screenshots and renders
+/PromoAssets/

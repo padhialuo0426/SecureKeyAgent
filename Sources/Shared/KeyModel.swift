@@ -59,6 +59,10 @@ public struct KeyInfo: Codable, Identifiable, Sendable {
     ["ssh", "named", "local", "gpg"].contains(protection)
   }
   public var hardwareBound: Bool { provider == .enclave || algorithm.contains("FIDO") }
+  public var supportsEnclaveSSH: Bool {
+    provider == .enclave && protection == "enclave" && roles.contains("sign")
+      && algorithm.hasPrefix("P-256")
+  }
   public var portableSoftware: Bool {
     !hardwareBound && ["ssh", "named", "local", "gpg"].contains(protection)
   }
@@ -242,7 +246,7 @@ public enum ManagerBuild {
   #endif
   public static let identifier =
     production ? "local.SecureKeyAgent.manager" : "local.SecureKeyAgent.preview"
-  public static let helper = production ? "secure-key-agent-manager" : "secure-key-agent"
+  public static let helper = production ? "secure-key-agent-manager" : "ska"
   public static let mainDirectory = ".local/share/secure-key-agent"
   public static let previewDirectory = "Library/Application Support/SecureKeyAgent Preview"
 

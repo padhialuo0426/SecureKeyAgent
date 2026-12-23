@@ -116,3 +116,21 @@ private func demo(_ group: String, _ identity: String, parent: String? = nil) ->
   #expect(SSHImportView.suggestedName(for: URL(filePath: "/tmp/My_Server.key")) == "my_server")
   #expect(SSHImportView.suggestedName(for: URL(filePath: "/tmp/--Prod Key.v2.pem")) == "prod-key-v2")
 }
+
+@Test func enclaveSSHCapabilityAndLiveDeletionSupport() {
+  let p256Sign = KeyInfo(
+    "enclave:hw", .enclave, "hw", "P-256 · ECDSA", "SHA256:abc", ["sign"], "enclave", "always")
+  let p256Agree = KeyInfo(
+    "enclave:ag", .enclave, "ag", "P-256 · ECDH", "SHA256:def", ["agree"], "enclave", "always")
+  let mldsa = KeyInfo(
+    "enclave:pq", .enclave, "pq", "ML-DSA-87", "SHA256:ghi", ["sign"], "enclave", "always")
+  #expect(p256Sign.supportsEnclaveSSH)
+  #expect(!p256Agree.supportsEnclaveSSH)
+  #expect(!mldsa.supportsEnclaveSSH)
+
+  var activeSSH = KeyInfo(
+    "ssh:prod", .ssh, "prod", "Ed25519", "SHA256:12345678", ["sign", "auth"], "ssh", "session")
+  activeSSH.temporaryAvailable = true
+  let deleteAction = KeyAction(.delete, key: activeSSH, keys: [activeSSH])
+  #expect(deleteAction.blocked == nil)
+}

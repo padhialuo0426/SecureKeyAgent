@@ -663,6 +663,127 @@ func integration() throws {
   try run(app, ["_delete", "gpg:" + fprs[0], fprs[0]])
   try run(app, ["keys", "public", "gpg:" + fprs[0]], ok: false)
   print("PASS · subkey-only and primary removal")
+
+  // v1.4.0 Regression 1: Unified SSH agent ("all") hot-reload + PEM/PKCS#8 formats + live sign/delete
+  try run(app, ["_service", "prepare", "ssh", "all"])
+  let unifiedProc = try start(app, ["_service", "run", "ssh"])
+  defer {
+    unifiedProc.terminate()
+    unifiedProc.waitUntilExit()
+  }
+  for _ in 0..<50 {
+    if fm.fileExists(atPath: sock) { break }
+    usleep(50_000)
+  }
+  guard fm.fileExists(atPath: sock) else { throw TestFailure("Unified SSH socket not ready") }
+  // Generate PEM and PKCS#8 named SSH keys WHILE unified SSH service is running (no restart).
+  try run(app, ["keys", "ssh", "hot-pem", "rsa", "2048", "pem"])
+  try run(app, ["keys", "ssh", "hot-p8", "ecdsa", "256", "pkcs8"])
+  let liveListed = String(decoding: try run("/usr/bin/ssh-add", ["-L"]), as: UTF8.self)
+  guard liveListed.contains("hot-pem") && liveListed.contains("hot-p8") else {
+    throw TestFailure("Unified SSH agent did not hot-reload new keys: " + liveListed)
+  }
+  // Live sign via unified socket using hot-reloaded PEM key.
+  let hotPub = temp.appendingPathComponent("hot-pem.pub")
+  try run(app, ["keys", "public", "named:hot-pem"]).write(to: hotPub)
+  let hotMsg = temp.appendingPathComponent("hot-msg.txt")
+  try Data("unified-hot-reload\n".utf8).write(to: hotMsg)
+  try run("/usr/bin/ssh-keygen", ["-Y", "sign", "-f", hotPub.path, "-n", "file", hotMsg.path])
+  // Plaintext export in PEM and PKCS#8 formats while agent is running.
+  let expPem = temp.appendingPathComponent("exp-rsa.pem")
+  let expP8 = temp.appendingPathComponent("exp-ec.p8.pem")
+  let invHot =
+    try JSONSerialization.jsonObject(with: run(app, ["keys", "list"])) as? [String: Any]
+  let hotKeys = invHot?["keys"] as? [[String: Any]] ?? []
+  guard
+    let pemFP = hotKeys.first(where: { $0["id"] as? String == "named:hot-pem" })?["fingerprint"]
+      as? String,
+    let p8FP = hotKeys.first(where: { $0["id"] as? String == "named:hot-p8" })?["fingerprint"]
+      as? String
+  else { throw TestFailure("Missing hot-reloaded named keys in inventory") }
+  try run(app, ["_export", "plaintext", "named:hot-pem", pemFP, expPem.path, "EXPORT PLAINTEXT", "pem"])
+  try run(app, ["_export", "plaintext", "named:hot-p8", p8FP, expP8.path, "EXPORT PLAINTEXT", "pkcs8"])
+  guard
+    String(decoding: try Data(contentsOf: expPem), as: UTF8.self).contains("BEGIN RSA PRIVATE KEY"),
+    String(decoding: try Data(contentsOf: expP8), as: UTF8.self).contains("BEGIN PRIVATE KEY")
+  else { throw TestFailure("Unexpected exported PEM/PKCS#8 header") }
+  // Delete hot-p8 WHILE unified SSH service is still running and verify immediate removal.
+  try run(app, ["_delete", "named:hot-p8", p8FP])
+  let liveAfterDelete = String(decoding: try run("/usr/bin/ssh-add", ["-L"]), as: UTF8.self)
+  guard liveAfterDelete.contains("hot-pem") && !liveAfterDelete.contains("hot-p8") else {
+    throw TestFailure("Unified SSH agent did not drop deleted key")
+  }
+  unifiedProc.terminate()
+  unifiedProc.waitUntilExit()
+  print("PASS · unified SSH hot-reload, PEM/PKCS#8 create & export, live delete")
+
+  // v1.4.0 Regression 2: Encrypted GPG private key import (primary + subkey) + live sign/verify
+  let extGPG = URL(fileURLWithPath: "/tmp/ska-ext-" + String(UUID().uuidString.prefix(8)))
+  try fm.createDirectory(at: extGPG, withIntermediateDirectories: true)
+  try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: extGPG.path)
+  defer { try? fm.removeItem(at: extGPG) }
+  let gpgExec = bundled ? temp.appendingPathComponent("gpg").path : "/opt/homebrew/bin/gpg"
+  @discardableResult func runExtGPG(_ args: [String], stdin: Data? = nil) throws -> Data {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: gpgExec)
+    p.arguments = ["--no-options", "--homedir", extGPG.path, "--batch", "--no-tty", "--pinentry-mode", "loopback"] + args
+    p.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "GNUPGHOME": extGPG.path]
+    let out = Pipe()
+    p.standardOutput = out
+    p.standardError = FileHandle.nullDevice
+    if let stdin {
+      let inp = Pipe()
+      p.standardInput = inp
+      try p.run()
+      try inp.fileHandleForWriting.write(contentsOf: stdin)
+      try inp.fileHandleForWriting.close()
+    } else {
+      p.standardInput = FileHandle.nullDevice
+      try p.run()
+    }
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    guard p.terminationStatus == 0 else { throw TestFailure("ext gpg failed: \(args)") }
+    return data
+  }
+  let extPass = Data("regression-gpg-pass\n".utf8)
+  try runExtGPG(["--passphrase-fd", "0", "--quick-gen-key", "Import Reg <imp@example.invalid>", "ed25519", "cert,sign", "1y"], stdin: extPass)
+  let extList = String(decoding: try runExtGPG(["--with-colons", "--list-keys"]), as: UTF8.self)
+  guard let extFPR = extList.split(separator: "\n").first(where: { $0.hasPrefix("fpr:") })?.split(separator: ":", omittingEmptySubsequences: false).dropFirst(9).first.map(String.init)
+  else { throw TestFailure("Missing ext GPG fingerprint") }
+  try runExtGPG(["--passphrase-fd", "0", "--quick-add-key", extFPR, "cv25519", "encr", "1y"], stdin: extPass)
+  let ascBytes = try runExtGPG(["--passphrase-fd", "0", "--armor", "--export-secret-keys", extFPR], stdin: extPass)
+  let ascURL = temp.appendingPathComponent("encrypted-import.asc")
+  try ascBytes.write(to: ascURL)
+  try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ascURL.path)
+
+  // Reject world-readable file and wrong passphrase
+  try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: ascURL.path)
+  try run(app, ["gpg", "import", ascURL.path], ok: false)
+  try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ascURL.path)
+  let wrongPipe = Pipe()
+  try wrongPipe.fileHandleForWriting.write(contentsOf: Data("wrong-pass\n".utf8))
+  try wrongPipe.fileHandleForWriting.close()
+  let wrongProc = try start(app, ["gpg", "import", ascURL.path, "--passphrase-stdin"], input: wrongPipe)
+  wrongProc.waitUntilExit()
+  guard wrongProc.terminationStatus != 0 else { throw TestFailure("Wrong GPG passphrase should fail") }
+
+  // Succeed with right passphrase and verify live signing via GPGProxy
+  let okPipe = Pipe()
+  try okPipe.fileHandleForWriting.write(contentsOf: extPass)
+  try okPipe.fileHandleForWriting.close()
+  let okOut = Pipe()
+  let okProc = try start(app, ["gpg", "import", ascURL.path, "--passphrase-stdin"], pipe: okOut, input: okPipe)
+  let okText = String(decoding: okOut.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+  okProc.waitUntilExit()
+  guard okProc.terminationStatus == 0 && okText.contains(extFPR) else {
+    throw TestFailure("Encrypted GPG import failed: " + okText)
+  }
+  let impMsg = temp.appendingPathComponent("imp-gpg-msg.txt")
+  try Data("verify imported gpg signing\n".utf8).write(to: impMsg)
+  try run(app, ["gpg", "--batch", "--yes", "--armor", "--detach-sign", "-u", extFPR, impMsg.path])
+  try run(app, ["gpg", "--batch", "--verify", impMsg.path + ".asc", impMsg.path])
+  print("PASS · encrypted GPG private key import, permission rejection, and live signing")
 }
 do { try integration() } catch {
   print("FAIL", error)

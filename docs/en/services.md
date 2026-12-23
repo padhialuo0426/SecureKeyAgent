@@ -4,12 +4,15 @@
 
 Open **Background Services** from the sidebar to manage the built-in SSH and GPG agents. Only turn on what you actually use — macOS launches enabled services automatically when you log in, and they keep running even after you close SecureKeyAgent's window.
 
-- **SSH** serves one selected source at a time: a named key, a local file identity, or your group of imported keys (if present). Turn SSH off before switching sources. Creating a brand-new SSH key does not automatically expose it to the running service.
+- **SSH** defaults to unified mode (**All SSH & Secure Enclave keys**), serving imported Keychain SSH keys, named SSH/PEM/FIDO keys, and Secure Enclave P-256 signing keys together with automatic hot-reload whenever you add, import, or delete keys. You can still pin SSH to a specific source if needed.
 - **GPG** serves SecureKeyAgent's dedicated OpenPGP keyring. The very first time you turn it on, it may take a moment to initialize the keyring. Confirm that both your primary key and required subkeys are ready before signing or encrypting.
+- **Menu Bar Extra:** An optional macOS menu bar icon (toggleable from the menu) lets you check SSH/GPG status, copy public keys, or lock all temporary approvals in one click.
 
-## Connect a client
+## Connect a client & the `ska` CLI
 
-To wire up a terminal session without touching your shell config files, click **Copy terminal setup** in **Background Services**, review the snippet, and paste it into the terminal you want to use. It points that session at SecureKeyAgent's bundled tools, SSH socket, and GPG home directory.
+To wire up a terminal session without touching your shell config files, click **Copy terminal setup** in **Background Services**, review the snippet, and paste it into the terminal you want to use. It points that session at the bundled `ska` CLI, SSH socket, and GPG home directory.
+
+When running `ska` from an interactive terminal (including over remote SSH into your MacBook), policy and management changes prompt for your macOS account password directly in the terminal via OpenDirectory rather than showing a GUI dialog that remote SSH sessions cannot see.
 
 If you prefer configuring a GUI Git client or editor directly, point it to these paths:
 

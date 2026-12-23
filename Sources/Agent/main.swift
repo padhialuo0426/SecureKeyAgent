@@ -74,6 +74,10 @@ private func dispatch(_ args: [String]) throws {
   case "gpg" where (2...3).contains(args.count) && args[1] == "timeout":
     try GPGSettings.set(args.dropFirst(2).first)
   case "gpg" where args == ["gpg", "init"]: try GPGAgent.initialize()
+  case "gpg" where args.count == 3 && args[1] == "import":
+    try GPGImport.add(path: args[2])
+  case "gpg" where args.count == 4 && args[1] == "import" && args[3] == "--passphrase-stdin":
+    try GPGImport.add(path: args[2], passphraseStdin: true)
   case "gpg" where args.count > 1: try GPGAgent.execute(Array(args.dropFirst()))
   case "ssh": try SSHImport.main(Array(args.dropFirst()))
   default: throw Failure(usage)

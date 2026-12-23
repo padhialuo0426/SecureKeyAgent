@@ -10,9 +10,12 @@ struct KeyContextMenu: View {
     Button(tr("Copy fingerprint", "复制指纹", "複製指紋", "指紋をコピー", "지문 복사"), systemImage: "doc.on.doc") {
       store.copy(key.fingerprint)
     }
-    if key.provider != .enclave {
+    if key.provider != .enclave || key.supportsEnclaveSSH {
       Button(
-        tr("Copy Public Key", "复制公钥", "複製公鑰", "公開鍵をコピー", "공개 키 복사"), systemImage: "key.horizontal"
+        key.supportsEnclaveSSH
+          ? tr("Copy SSH Public Key", "复制 SSH 公钥", "複製 SSH 公鑰", "SSH 公開鍵をコピー", "SSH 공개 키 복사")
+          : tr("Copy Public Key", "复制公钥", "複製公鑰", "公開鍵をコピー", "공개 키 복사"),
+        systemImage: "key.horizontal"
       ) {
         store.copyPublic(key)
       }

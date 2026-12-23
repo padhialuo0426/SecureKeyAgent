@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 SIGN_IDENTITY ?= -
 
-.PHONY: app preview dmg release unit integration test test-app keychain test-auth
+.PHONY: app preview dmg release unit integration test test-app keychain test-auth pre-release
 app:
 	sh Scripts/Build/package-app.sh "$(SIGN_IDENTITY)" manager
 
@@ -39,3 +39,6 @@ sign-update:
 .PHONY: test-update
 test-update:
 	SKA_TEST_PACKAGED_UPDATE=1 swift test --filter packagedUpdateRoundTrip
+
+pre-release:
+	SIGN_IDENTITY="$(SIGN_IDENTITY)" sh Scripts/Checks/pre-release.sh
