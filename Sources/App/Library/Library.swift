@@ -377,6 +377,21 @@ struct Draft: Identifiable {
       perform(["keys", "check", key.id])
     }
   }
+  func importSSH(name: String, path: String, passphrase: String?) {
+    guard let passphrase, !passphrase.isEmpty else {
+      perform(["ssh", "import", name, path])
+      return
+    }
+    run {
+      _ = try await Backend.send(
+        ["ssh", "import", name, path, "--passphrase-stdin"], password: passphrase)
+      try await self.reloadAfterChange()
+      self.filter = .ssh
+      self.search = ""
+      self.selected = "ssh:" + name
+      self.notice = tr("Completed", "操作成功", "操作成功", "完了しました", "완료됨")
+    }
+  }
   func perform(_ args: [String]) {
     run {
       do { _ = try await self.call(args) } catch {

@@ -12,6 +12,7 @@ struct Generator: View {
   @ViewState private var size = 0
   @ViewState private var usage: String
   @ViewState private var expiry = "1y"
+  @ViewState private var sshFormat: KeyInfo.PrivateExportFormat = .openssh
   init(store: Library, draft: Draft) {
     self.store = store
     self.draft = draft
@@ -37,6 +38,9 @@ struct Generator: View {
     if !options.contains(usage) { options.insert(usage, at: 0) }
     return options
   }
+  private var supportsNativePEM: Bool {
+    provider == .ssh && ["rsa", "ecdsa"].contains(spec?.id ?? "")
+  }
   private func syncAlgorithmSelection() {
     if !algorithms.contains(where: { $0.id == choice }) {
       choice = algorithms.first?.id ?? ""
@@ -47,6 +51,9 @@ struct Generator: View {
       size = current.sizes.first ?? 0
     } else if spec?.sizes.isEmpty == true {
       size = 0
+    }
+    if !supportsNativePEM && sshFormat != .openssh {
+      sshFormat = .openssh
     }
   }
   var spec: Algorithm? { algorithms.first { $0.id == choice } ?? algorithms.first }
@@ -83,6 +90,22 @@ struct Generator: View {
     }
     switch provider {
     case .ssh:
+      if sshFormat == .pem {
+        return tr(
+          "Encrypted PEM file. Confirm twice to set its device-bound passphrase.",
+          "以加密 PEM 格式保存。生成时需两次验证以设置设备绑定口令。",
+          "以加密 PEM 格式儲存。需驗證兩次以設定裝置綁定密碼。",
+          "暗号化された PEM ファイルです。デバイス固有のパスフレーズを 2 回確認します。",
+          "암호화된 PEM 파일입니다. 기기 전용 암호를 두 번 확인합니다.")
+      }
+      if sshFormat == .pkcs8 {
+        return tr(
+          "Encrypted PKCS#8 PEM file. Confirm twice to set its device-bound passphrase.",
+          "以加密 PKCS#8 PEM 格式保存。生成时需两次验证以设置设备绑定口令。",
+          "以加密 PKCS#8 PEM 格式儲存。需驗證兩次以設定裝置綁定密碼。",
+          "暗号化された PKCS#8 PEM ファイルです。デバイス固有のパスフレーズを 2 回確認します。",
+          "암호화된 PKCS#8 PEM 파일입니다. 기기 전용 암호를 두 번 확인합니다.")
+      }
       return tr(
         "Encrypted OpenSSH file. Confirm twice to set its device-bound passphrase.",
         "OpenSSH 文件加密保存。生成时需两次验证以设置设备绑定口令。", "OpenSSH 檔案加密儲存。需驗證兩次以設定裝置綁定密碼。",
@@ -167,6 +190,18 @@ struct Generator: View {
             }.pickerStyle(.segmented).labelsHidden()
           }
         }
+        if supportsNativePEM {
+          GridRow {
+            Text(tr("Format", "格式", "格式", "形式", "형식"))
+            LiquidGlassTabs(options: KeyInfo.PrivateExportFormat.allCases, selection: $sshFormat) {
+              switch $0 {
+              case .openssh: "OpenSSH"
+              case .pem: "PEM"
+              case .pkcs8: "PKCS#8"
+              }
+            }
+          }
+        }
         if provider == .gpg {
           GridRow {
             Text(tr("Expires", "有效期", "有效期限", "有効期限", "만료"))
@@ -195,7 +230,10 @@ struct Generator: View {
         Button(tr("Generate", "生成", "產生", "作成", "생성")) {
           guard let spec, valid else { return }
           switch provider {
-          case .ssh: store.create(["ssh", name, spec.id, String(bits)])
+          case .ssh:
+            var args = ["ssh", name, spec.id, String(bits)]
+            if sshFormat != .openssh { args.append(sshFormat.rawValue) }
+            store.create(args)
           case .enclave: store.create(["enclave", name, spec.id])
           case .gpg:
             store.create([

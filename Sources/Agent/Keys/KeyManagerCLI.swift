@@ -185,9 +185,18 @@ enum KeyManagerCLI {
       let bytes = try exported(entry)
       try require(!bytes.isEmpty, "No public material")
       try FileHandle.standardOutput.write(contentsOf: bytes)
-    case "ssh" where a.count == 4:
+    case "ssh" where (4...5).contains(a.count):
       guard let size = Int(a[3]) else { throw Failure("Invalid size") }
-      try NamedSSH.create(a[1], kind: a[2], bits: size)
+      let format: KeyInfo.PrivateExportFormat
+      if a.count == 5 {
+        guard let parsed = KeyInfo.PrivateExportFormat(rawValue: a[4]) else {
+          throw Failure("Unsupported SSH key format")
+        }
+        format = parsed
+      } else {
+        format = .openssh
+      }
+      try NamedSSH.create(a[1], kind: a[2], bits: size, format: format)
       out("named:" + a[1])
     case "socket" where a.count == 2:
       _ = try NamedSSH.read(a[1])

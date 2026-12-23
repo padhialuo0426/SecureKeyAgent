@@ -16,7 +16,7 @@
 
 SecureKeyAgent brings your SSH identities, OpenPGP certificates, and Secure Enclave keys into a single macOS app. Instead of juggling raw private key files and background daemons by hand, you can inspect fingerprints, decide which keys are exposed to your terminal or apps, and approve sensitive operations natively through Touch ID, Apple Watch, or your Mac password.
 
-**Latest release:** `v1.3.3` · Apple silicon · Requires macOS 27 or later for the distributed DMG
+**Latest release:** `v1.3.4` · Apple silicon · Requires macOS 27 or later for the distributed DMG
 
 ## What it does
 
@@ -29,7 +29,7 @@ SecureKeyAgent brings your SSH identities, OpenPGP certificates, and Secure Encl
 
 Download the latest disk image from [GitHub Releases](https://github.com/padhialuo0426/SecureKeyAgent/releases/latest):
 
-1. Open `SecureKeyAgent-1.3.3-macOS-arm64.dmg` and drag **SecureKeyAgent** into **Applications**, then eject the disk image.
+1. Open `SecureKeyAgent-1.3.4-macOS-arm64.dmg` and drag **SecureKeyAgent** into **Applications**, then eject the disk image.
 2. Launch the app and click **Open Library**. If macOS asks for Keychain access, double-check that the request comes from the bundled helper before allowing it.
 3. Click **New Key** (`⌘N`) to create your first identity — or, if you already have a backup from this Mac, [restore it first](docs/en/backup.md) while the library is still empty.
 4. Open **Background Services** in the sidebar to turn on SSH or GPG whenever you're ready.

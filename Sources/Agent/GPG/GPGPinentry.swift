@@ -86,9 +86,14 @@ enum GPGPinentry {
     }
   }
 
-  static func request(confirmation: Bool = false) throws {
+  static func request(confirmation: Bool = false, waitForSocket: Bool = false) throws {
     let agent = getppid()
     let name = path(agent)
+    if waitForSocket {
+      for _ in 0..<100 where !fm.fileExists(atPath: name) && getppid() == agent {
+        usleep(10_000)
+      }
+    }
     // Never provide a generic, unclassified PIN outside a broker transaction.
     let channel = try AgentSocket()
     try channel.attach(name, listening: false)

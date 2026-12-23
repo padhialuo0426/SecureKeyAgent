@@ -112,3 +112,72 @@ import Testing
     try AES.GCM.open(box, using: key, authenticating: other.binding)
   }
 }
+
+@Test func pemDetectionAndEd25519PKCS8RoundTrip() throws {
+  func check(_ text: String, pem: Bool, plain: Bool) {
+    let data = Data(text.utf8)
+    data.withUnsafeBytes { raw in
+      #expect(PEMKey.isPrivateKeyPEM(raw) == pem)
+      #expect(PEMKey.isPlaintext(raw) == plain)
+    }
+  }
+  check("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n", pem: true, plain: true)
+  check("-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n", pem: true, plain: true)
+  check("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n", pem: true, plain: true)
+  check("-----BEGIN CUSTOM PRIVATE KEY-----\nAAAA\n-----END CUSTOM PRIVATE KEY-----\n", pem: true, plain: true)
+  check("-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n", pem: true, plain: false)
+  check(
+    "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\nAAAA\n-----END RSA PRIVATE KEY-----\n",
+    pem: true, plain: false)
+  check("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", pem: false, plain: false)
+  check("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n", pem: false, plain: false)
+  check("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n", pem: false, plain: false)
+
+  #expect(SSHIdentity.isValidAlgorithm("ssh-ed25519"))
+  #expect(SSHIdentity.isValidAlgorithm("ssh-rsa"))
+  #expect(SSHIdentity.isValidAlgorithm("ecdsa-sha2-nistp256"))
+  #expect(SSHIdentity.isValidAlgorithm("ssh-future-alg@example.com"))
+  #expect(!SSHIdentity.isValidAlgorithm("sk-ssh-ed25519@openssh.com"))
+  #expect(!SSHIdentity.isValidAlgorithm("bad alg"))
+
+  // Verify RFC 8410 Ed25519 PKCS#8 <-> OpenSSH round-trip matches CryptoKit and macOS ssh-keygen.
+  let seed = Curve25519.Signing.PrivateKey().rawRepresentation
+  let prefix = Data([
+    0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06,
+    0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+  ])
+  let pkcs8 = Data(
+    ("-----BEGIN PRIVATE KEY-----\n" + (prefix + seed).base64EncodedString()
+      + "\n-----END PRIVATE KEY-----\n").utf8)
+  let openSSH = try #require(pkcs8.withUnsafeBytes { PEMKey.ed25519PKCS8ToOpenSSH($0) })
+  openSSH.withUnsafeBytes { raw in
+    #expect(PEMKey.isOpenSSH(raw))
+    #expect(PEMKey.isPlaintext(raw))
+  }
+  let backToPKCS8 = try #require(openSSH.withUnsafeBytes { PEMKey.openSSHToEd25519PKCS8($0) })
+  #expect(backToPKCS8 == pkcs8)
+
+  // Verify SSHAgent.encrypted accepts encrypted PEM/PKCS#8 and rejects plaintext PEM.
+  let tmp = URL.temporaryDirectory.appendingPathComponent("ska-enc-" + UUID().uuidString)
+  try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: tmp) }
+  func write0600(_ name: String, _ text: String) throws -> URL {
+    let url = tmp.appendingPathComponent(name)
+    try Data(text.utf8).write(to: url)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    return url
+  }
+  let encPKCS8 = try write0600(
+    "enc_p8.pem",
+    "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n")
+  let encRSA = try write0600(
+    "enc_rsa.pem",
+    "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\nAAAA\n-----END RSA PRIVATE KEY-----\n"
+  )
+  let plainRSA = try write0600(
+    "plain_rsa.pem",
+    "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n")
+  try SSHAgent.encrypted(encPKCS8)
+  try SSHAgent.encrypted(encRSA)
+  #expect(throws: Failure.self) { try SSHAgent.encrypted(plainRSA) }
+}

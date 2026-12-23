@@ -66,12 +66,21 @@ public struct KeyInfo: Codable, Identifiable, Sendable {
     !hardwareBound && hasPrivateMaterial != false && level != "deny"
       && ["ssh", "named", "local", "gpg"].contains(protection)
   }
+  public enum PrivateExportFormat: String, CaseIterable, Identifiable, Sendable {
+    case openssh, pem, pkcs8
+    public var id: String { rawValue }
+    public var fileExtension: String { self == .openssh ? "" : "pem" }
+  }
   public var canExportPlaintext: Bool { canExportPrivate && provider == .ssh }
-  public func exportArguments(plain: Bool, confirmation: String, path: String) -> [String]? {
+  public func exportArguments(
+    plain: Bool, confirmation: String, path: String, format: PrivateExportFormat = .openssh
+  ) -> [String]? {
     guard canExportPrivate, !path.isEmpty else { return nil }
     if plain {
       guard canExportPlaintext, confirmation == "EXPORT PLAINTEXT" else { return nil }
-      return ["_export", "plaintext", id, fingerprint, path, confirmation]
+      var args = ["_export", "plaintext", id, fingerprint, path, confirmation]
+      if format != .openssh { args.append(format.rawValue) }
+      return args
     }
     return nil
   }

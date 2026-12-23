@@ -19,11 +19,20 @@ struct SSHIdentity: Codable, Equatable {
         } && !name.hasPrefix("-"),
       "Use 1–48 lowercase letters, digits, hyphens or underscores for the name")
   }
+  static func isValidAlgorithm(_ value: String) -> Bool {
+    guard (3...64).contains(value.utf8.count), !value.hasPrefix("sk-"), !value.hasPrefix("-") else {
+      return false
+    }
+    return value.utf8.allSatisfy {
+      ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 || $0 == 46 || $0 == 64
+        || $0 == 95
+    }
+  }
   func validate() throws {
     try Self.validateName(name)
     let prefix = SSHFrame.field(Data(algorithm.utf8))
     try require(
-      Self.algorithms.contains(algorithm) && blob.count > prefix.count && blob.count <= 8192
+      Self.isValidAlgorithm(algorithm) && blob.count > prefix.count && blob.count <= 8192
         && blob.starts(with: prefix), "Invalid or unsupported SSH public key")
   }
   var fingerprint: String {

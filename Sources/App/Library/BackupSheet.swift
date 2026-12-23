@@ -40,7 +40,7 @@ private enum RestoreTarget: String, CaseIterable, Identifiable {
   }
 }
 
-private struct LiquidGlassTabs<Option: Hashable & Identifiable>: View {
+struct LiquidGlassTabs<Option: Hashable & Identifiable>: View {
   let options: [Option]
   @Binding var selection: Option
   var tint: Color? = nil

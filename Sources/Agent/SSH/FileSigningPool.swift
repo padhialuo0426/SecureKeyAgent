@@ -70,7 +70,7 @@ final class FileSigningPool: @unchecked Sendable {
       let file =
         try local ? identity : NamedSSH.directory(id.name).appendingPathComponent("identity")
       try SSHAgent.encrypted(file)
-      let reply: Data = try SSHImport.withFile(file) { bytes in
+      let reply: Data = try SSHImport.withFile(file, requireOpenSSH: false) { bytes in
         try PrivateAgent.withKey(
           bytes, wipeAfterWrite: true, local: true, named: local ? nil : id.name,
           approve: { [self] fd, validate in

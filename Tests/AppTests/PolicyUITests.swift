@@ -74,6 +74,16 @@ private func demo(_ group: String, _ identity: String, parent: String? = nil) ->
     rsa.exportArguments(plain: true, confirmation: "EXPORT PLAINTEXT", path: "out") == [
       "_export", "plaintext", rsa.id, rsa.fingerprint, "out", "EXPORT PLAINTEXT",
     ])
+  #expect(
+    rsa.exportArguments(
+      plain: true, confirmation: "EXPORT PLAINTEXT", path: "out.pem", format: .pem) == [
+        "_export", "plaintext", rsa.id, rsa.fingerprint, "out.pem", "EXPORT PLAINTEXT", "pem",
+      ])
+  #expect(
+    rsa.exportArguments(
+      plain: true, confirmation: "EXPORT PLAINTEXT", path: "out.pem", format: .pkcs8) == [
+        "_export", "plaintext", rsa.id, rsa.fingerprint, "out.pem", "EXPORT PLAINTEXT", "pkcs8",
+      ])
   let gpg = demo("gpg", "gpg-key")
   #expect(gpg.canExportPrivate && !gpg.canExportPlaintext)
   #expect(gpg.exportArguments(plain: false, confirmation: "", path: "out") == nil)
@@ -99,4 +109,10 @@ private func demo(_ group: String, _ identity: String, parent: String? = nil) ->
     ])
   let export = CertificateReview(.export, key: owner, keys: [owner, sub])
   #expect(export.arguments(value: "certificate.asc", input: "REVOKE 12345678") == nil)
+}
+
+@MainActor @Test func importSuggestedNameNormalizesPEMFilenames() {
+  #expect(SSHImportView.suggestedName(for: URL(filePath: "/tmp/aws-prod.pem")) == "aws-prod")
+  #expect(SSHImportView.suggestedName(for: URL(filePath: "/tmp/My_Server.key")) == "my_server")
+  #expect(SSHImportView.suggestedName(for: URL(filePath: "/tmp/--Prod Key.v2.pem")) == "prod-key-v2")
 }

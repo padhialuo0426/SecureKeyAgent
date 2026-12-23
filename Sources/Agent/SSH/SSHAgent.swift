@@ -5,16 +5,22 @@ import Foundation
 enum SSHAgent {
   static func encrypted(_ file: URL) throws {
     try regular(file)
-    let f = try FileHandle(forReadingFrom: file)
-    defer { try? f.close() }
-    let prefix =
-      Data("openssh-key-v1\0".utf8) + SSHFrame.field(Data("aes256-ctr".utf8))
-      + SSHFrame.field(Data("bcrypt".utf8))
-    let lines = String(decoding: try f.read(upToCount: 160) ?? Data(), as: UTF8.self).split(
-      separator: "\n")
-    guard lines.count >= 2, lines[0] == "-----BEGIN OPENSSH PRIVATE KEY-----",
-      let data = Data(base64Encoded: String(lines[1].prefix(64))), data.starts(with: prefix)
-    else {
+    let data = try readBoundedFile(file, limit: 65536)
+    let valid = data.withUnsafeBytes { raw -> Bool in
+      if PEMKey.isOpenSSH(raw) {
+        let prefix =
+          Data("openssh-key-v1\0".utf8) + SSHFrame.field(Data("aes256-ctr".utf8))
+          + SSHFrame.field(Data("bcrypt".utf8))
+        let lines = String(decoding: data.prefix(200), as: UTF8.self).split(
+          whereSeparator: \.isNewline)
+        guard lines.count >= 2, lines[0] == "-----BEGIN OPENSSH PRIVATE KEY-----",
+          let decoded = Data(base64Encoded: String(lines[1].prefix(64)))
+        else { return false }
+        return decoded.starts(with: prefix)
+      }
+      return PEMKey.isPrivateKeyPEM(raw) && !PEMKey.isPlaintext(raw)
+    }
+    guard valid else {
       throw Failure("Refusing unprotected or unsupported SSH identity")
     }
   }

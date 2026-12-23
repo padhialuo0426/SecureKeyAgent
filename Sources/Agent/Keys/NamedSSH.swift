@@ -33,7 +33,9 @@ enum NamedSSH {
         && bytes.starts(with: SSHFrame.field(Data(id.algorithm.utf8))), "Unsupported SSH algorithm")
     return id
   }
-  static func create(_ name: String, kind: String, bits: Int) throws {
+  static func create(
+    _ name: String, kind: String, bits: Int, format: KeyInfo.PrivateExportFormat = .openssh
+  ) throws {
     guard let spec = Catalog.ssh.first(where: { $0.id == kind }) else {
       throw Failure("Invalid SSH key type")
     }
@@ -52,8 +54,15 @@ enum NamedSSH {
       var vars = childEnv
       vars["SSH_ASKPASS"] = try helper("named-askpass").path
       vars["SKA_NAMED"] = name
+      var formatArgs: [String] = []
+      switch format {
+      case .openssh: break
+      case .pem: formatArgs = ["-m", "PEM"]
+      case .pkcs8: formatArgs = ["-m", "PKCS8"]
+      }
       let args =
-        ["-q", "-t", kind] + (bits == 0 ? [] : ["-b", String(bits)]) + ["-C", name, "-f", key.path]
+        ["-q", "-t", kind] + (bits == 0 ? [] : ["-b", String(bits)]) + formatArgs
+        + ["-C", name, "-f", key.path]
       try run("/usr/bin/ssh-keygen", args, env: vars, limit: 180)
       try SSHAgent.encrypted(key)
       _ = try read(name)
@@ -107,7 +116,7 @@ enum NamedSSH {
     let rules = try PolicyStore.load()
     try rules.permit("named/" + id.fingerprint)
     try SSHAgent.encrypted(file)
-    return try SSHImport.withFile(file) { bytes in
+    return try SSHImport.withFile(file, requireOpenSSH: false) { bytes in
       let result = try PrivateAgent.withKey(
         bytes, wipeAfterWrite: true, local: true, named: id.name, body)
       try PolicyStore.check(rules)

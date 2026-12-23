@@ -4,9 +4,10 @@ import Foundation
 
 enum SSHImport {
   // The only accepted source is an explicitly named regular file owned by this user.
-  static func withFile<T>(_ file: URL, _ use: (UnsafeMutableRawBufferPointer) throws -> T) throws
-    -> T
-  {
+  static func withFile<T>(
+    _ file: URL, requireOpenSSH: Bool = true,
+    _ use: (UnsafeMutableRawBufferPointer) throws -> T
+  ) throws -> T {
     let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
     try require(fd >= 0, "Cannot open source key. Check the path and avoid symbolic links.")
     defer { close(fd) }
@@ -14,7 +15,7 @@ enum SSHImport {
     try require(
       fstat(fd, &s) == 0 && s.st_mode & S_IFMT == S_IFREG && s.st_uid == getuid()
         && s.st_mode & 0o077 == 0 && s.st_size > 0 && s.st_size <= 65536,
-      "Expected a private, owner-only OpenSSH file up to 64 KiB")
+      "Expected a private, owner-only SSH or PEM key file up to 64 KiB")
     return try LockedMemory.withBytes(count: Int(s.st_size)) { bytes in
       var offset = 0
       while offset < bytes.count {
@@ -24,12 +25,17 @@ enum SSHImport {
         offset += n
       }
       var after = stat()
+      let raw = UnsafeRawBufferPointer(bytes)
+      let validHeader =
+        requireOpenSSH ? PEMKey.isOpenSSH(raw) : PEMKey.isPrivateKeyPEM(raw)
       try require(
         fstat(fd, &after) == 0 && after.st_size == s.st_size
           && after.st_mtimespec.tv_sec == s.st_mtimespec.tv_sec
           && after.st_mtimespec.tv_nsec == s.st_mtimespec.tv_nsec
-          && bytes.starts(with: "-----BEGIN OPENSSH PRIVATE KEY-----".utf8),
-        "Expected one unchanged OpenSSH private key")
+          && validHeader,
+        requireOpenSSH
+          ? "Expected one unchanged OpenSSH private key"
+          : "Expected one unchanged OpenSSH or PEM private key")
       return try use(bytes)
     }
   }
@@ -55,7 +61,26 @@ enum SSHImport {
       return id
     }
   }
-  static func add(_ name: String, path: String) throws {
+  private static func readPassphraseFromStdin<T>(
+    _ body: (UnsafeRawBufferPointer?) throws -> T
+  ) throws -> T {
+    try LockedMemory.withBytes(count: 1025) { buffer in
+      var total = 0
+      while total < buffer.count {
+        let n = read(STDIN_FILENO, buffer.baseAddress!.advanced(by: total), buffer.count - total)
+        if n < 0 && errno == EINTR { continue }
+        try require(n >= 0, "Cannot read passphrase")
+        if n == 0 { break }
+        total += n
+      }
+      try require(total <= 1024, "Passphrase too long")
+      while total > 0 && (buffer[total - 1] == 10 || buffer[total - 1] == 13) { total -= 1 }
+      guard total > 0 else { return try body(nil) }
+      return try body(UnsafeRawBufferPointer(rebasing: buffer.prefix(total)))
+    }
+  }
+
+  static func add(_ name: String, path: String, passphraseStdin: Bool = false) throws {
     handleShutdown()
     try SSHIdentity.validateName(name)
     try secureDirectory(vault)
@@ -63,14 +88,46 @@ enum SSHImport {
       let names = try SSHKeychain.names()
       try require(
         names.count < 24 && !names.contains(name), "Name already exists or 24-key limit reached")
-      let record = try withFile(URL(fileURLWithPath: path)) { material in
-        let id = try importedIdentity(material, name: name)
-        for other in names {
-          try require(
-            SSHKeychain.read(other).identity.blob != id.blob, "This key already exists as " + other)
+      func importWith(_ passphrase: UnsafeRawBufferPointer?) throws -> SSHRecord {
+        try withFile(URL(fileURLWithPath: path), requireOpenSSH: false) { material in
+          func sealMaterial(_ bytes: UnsafeMutableRawBufferPointer) throws -> SSHRecord {
+            let id = try importedIdentity(bytes, name: name)
+            for other in names {
+              try require(
+                SSHKeychain.read(other).identity.blob != id.blob,
+                "This key already exists as " + other)
+            }
+            return try SSHRecord.seal(bytes, as: id)
+          }
+          let raw = UnsafeRawBufferPointer(material)
+          if let passphrase {
+            var normalized = try PEMKey.convertWithKeygen(
+              raw, to: "openssh", passphrase: passphrase)
+            defer { normalized.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
+            return try LockedMemory.withBytes(count: normalized.count) { buf in
+              normalized.copyBytes(to: buf)
+              return try sealMaterial(buf)
+            }
+          }
+          if !PEMKey.isPlaintext(raw) {
+            throw Failure("This private key is encrypted. Enter its passphrase to import.")
+          }
+          if var edOpenSSH = PEMKey.ed25519PKCS8ToOpenSSH(raw) {
+            defer { edOpenSSH.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
+            return try LockedMemory.withBytes(count: edOpenSSH.count) { buf in
+              edOpenSSH.copyBytes(to: buf)
+              return try sealMaterial(buf)
+            }
+          }
+          return try sealMaterial(material)
         }
-        return try SSHRecord.seal(material, as: id)
       }
+      let record =
+        if passphraseStdin {
+          try readPassphraseFromStdin(importWith)
+        } else {
+          try importWith(nil)
+        }
       try SSHKeychain.insert(record)
       let id = record.identity
       out("Imported \(id.name) \(id.algorithm) \(id.fingerprint)")
@@ -136,6 +193,8 @@ enum SSHImport {
     case "export" where args.count == 4 && args[2] == "--output":
       try SSHExport.export(name: args[1], path: args[3])
     case "import" where args.count == 3: try add(args[1], path: args[2])
+    case "import" where args.count == 4 && args[3] == "--passphrase-stdin":
+      try add(args[1], path: args[2], passphraseStdin: true)
     case "list" where args.count == 1:
       for name in try SSHKeychain.names() {
         let id = try SSHKeychain.read(name).identity

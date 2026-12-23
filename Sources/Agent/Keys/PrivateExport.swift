@@ -8,13 +8,24 @@ import Foundation
 
 enum PrivateExport {
   static func main(_ args: [String]) throws {
-    guard args.count == 5, args[0] == "plaintext",
+    guard (5...6).contains(args.count), args[0] == "plaintext" else {
+      throw Failure("Private export not available or confirmation mismatch")
+    }
+    let format: KeyInfo.PrivateExportFormat
+    if args.count == 6 {
+      guard let parsed = KeyInfo.PrivateExportFormat(rawValue: args[5]), parsed != .openssh else {
+        throw Failure("Unsupported private export format")
+      }
+      format = parsed
+    } else {
+      format = .openssh
+    }
+    guard
       let key = try KeyManagerCLI.inventory().keys.first(where: {
         $0.id == args[1] && $0.fingerprint == args[2]
       }),
       key.canExportPrivate,
-      key.exportArguments(
-        plain: args[0] == "plaintext", confirmation: args.count == 5 ? args[4] : "", path: args[3])
+      key.exportArguments(plain: true, confirmation: args[4], path: args[3], format: format)
         == ["_export"] + args
     else { throw Failure("Private export not available or confirmation mismatch") }
     #if !INTEGRATION_FIXTURE
@@ -30,10 +41,41 @@ enum PrivateExport {
       let rules = try PolicyStore.load()
       func save(_ bytes: UnsafeMutableRawBufferPointer) throws {
         try PolicyStore.check(rules)
+        let raw = UnsafeRawBufferPointer(bytes)
         try require(
-          isPlain(UnsafeRawBufferPointer(bytes)),
-          "This OpenSSH file has its own passphrase. Choose encrypted database instead.")
-        try write(UnsafeRawBufferPointer(bytes))
+          PEMKey.isPlaintext(raw),
+          "This private key has its own passphrase. Choose encrypted backup instead.")
+        switch format {
+        case .openssh:
+          if PEMKey.isOpenSSH(raw) {
+            try write(raw)
+          } else {
+            var converted = try PEMKey.convertWithKeygen(raw, to: "openssh")
+            defer { converted.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
+            try converted.withUnsafeBytes { try write($0) }
+          }
+        case .pem:
+          do {
+            var converted = try PEMKey.convertWithKeygen(raw, to: "pem")
+            defer { converted.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
+            try converted.withUnsafeBytes { try write($0) }
+          } catch {
+            throw Failure(
+              "Classic PEM export is not supported for this key algorithm by OpenSSH. Try PKCS#8 or OpenSSH format."
+            )
+          }
+        case .pkcs8:
+          if var converted = try? PEMKey.convertWithKeygen(raw, to: "pkcs8") {
+            defer { converted.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
+            try converted.withUnsafeBytes { try write($0) }
+          } else if var edPKCS8 = PEMKey.openSSHToEd25519PKCS8(raw) {
+            defer { edPKCS8.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
+            try edPKCS8.withUnsafeBytes { try write($0) }
+          } else {
+            throw Failure(
+              "PKCS#8 PEM export is not supported for this key algorithm. Try OpenSSH format.")
+          }
+        }
       }
       if key.protection == "ssh" {
         let record = try SSHKeychain.read(key.name)
@@ -70,15 +112,7 @@ enum PrivateExport {
         quiet: true)
       let current = try local ? SSHAgent.localIdentity() : NamedSSH.read(key.name)
       try require(current == id, "Key changed during approval")
-      try SSHImport.withFile(copy, save)
+      try SSHImport.withFile(copy, requireOpenSSH: false, save)
     }
-  }
-  private static func isPlain(_ bytes: UnsafeRawBufferPointer) -> Bool {
-    let header = "-----BEGIN OPENSSH PRIVATE KEY-----\n".utf8.count
-    guard bytes.count >= header + 44,
-      let prefix = Data(base64Encoded: Data(bytes.dropFirst(header).prefix(44)))
-    else { return false }
-    let none = SSHFrame.field(Data("none".utf8))
-    return prefix.starts(with: Data("openssh-key-v1\0".utf8) + none + none)
   }
 }

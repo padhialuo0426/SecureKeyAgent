@@ -127,6 +127,11 @@ func askpass() throws {
   {
     return try GPGPinentry.request()
   }
+  if path == "/usr/bin/ssh-keygen",
+    ProcessInfo.processInfo.environment["SKA_IMPORT_PASSPHRASE"] == "1"
+  {
+    return try GPGPinentry.request(waitForSocket: true)
+  }
   let state = try PolicyStore.load()
   try state.permit("local/identity")
   let reason: String?
