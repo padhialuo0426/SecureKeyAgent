@@ -41,7 +41,8 @@ struct AccessPolicy: Codable, Equatable {
   func effective(_ target: String) -> AccessLevel {
     if target.hasPrefix("job/") { return rules[target]?.level ?? .deny }
     let level = rules[target]?.level ?? standard
-    if ["native/signing", "local/identity"].contains(target) && level.rank < AccessLevel.always.rank
+    if (["native/signing", "local/identity"].contains(target) || target.hasPrefix("enclave/")
+      || target.hasPrefix("named/")) && level.rank < AccessLevel.always.rank
     {
       return .always
     }

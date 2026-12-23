@@ -1,36 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import Foundation
 
-// Language selection affects only our reason, never system buttons or the authorization policy.
-enum PromptLanguage: CaseIterable {
-  case en, simplified, traditional, ja, ko
-
-  static var current: Self { resolve(Locale.preferredLanguages) }
-
-  static func resolve(_ choices: [String]) -> Self {
-    for code in choices {
-      let language = Locale.Language(identifier: code)
-      switch language.languageCode?.identifier {
-      case "en": return .en
-      case "ja": return .ja
-      case "ko": return .ko
-      case "zh": return language.script?.identifier == "Hant" ? .traditional : .simplified
-      default: continue
-      }
-    }
-    return .en
-  }
-
-  func text(_ en: String, _ cn: String, _ tw: String, _ ja: String, _ ko: String) -> String {
-    switch self {
-    case .en: return en
-    case .simplified: return cn
-    case .traditional: return tw
-    case .ja: return ja
-    case .ko: return ko
-    }
-  }
-}
+#if canImport(KeyModel)
+import KeyModel
+#endif
+typealias PromptLanguage = ManagerLanguage
 
 enum TouchIDPrompt {
   case upgrade(String)

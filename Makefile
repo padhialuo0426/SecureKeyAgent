@@ -38,3 +38,7 @@ keychain: release
 
 test-auth: release
 	swift Tests/Keychain.swift --interactive
+
+.PHONY: app
+app: release
+	sh Scripts/package-app.sh "$(SIGN_IDENTITY)"

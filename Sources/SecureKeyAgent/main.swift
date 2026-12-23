@@ -14,6 +14,7 @@ func main(_ args: [String]) throws {
       "Installed build requires Hardened Runtime. Run make install.")
   }
   let role = (CommandLine.arguments[0] as NSString).lastPathComponent
+  if role == "named-askpass" { return try NamedSSH.ask() }
   if role == "job-askpass" { return try AutomationJob.ask() }
   if role == "askpass" { return try askpass() }
   if role == "pinentry" { return try pinentry() }
@@ -29,6 +30,7 @@ func main(_ args: [String]) throws {
   switch args.first {
   case "completion" where args.count == 2: out(try Completion.script(args[1]))
 
+  case "keys": try KeyManagerCLI.main(Array(args.dropFirst()))
   case "policy": try PolicyCommand.main(Array(args.dropFirst()))
   case "ssh"
   where args.count == 7 && args[1] == "generate" && args[3] == "--algorithm"

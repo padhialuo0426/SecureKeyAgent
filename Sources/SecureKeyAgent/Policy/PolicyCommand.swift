@@ -127,6 +127,15 @@ enum PolicyCommand {
       let k = try GPGKey.resolve(name)
       target = k.target
       grips = k.grips
+    case "named", "enclave":
+      try require(
+        reset || level == .always || level == .deny,
+        "Only always or deny for hardware and named keys")
+      if kind == "named" {
+        target = "named/" + (try NamedSSH.read(name).fingerprint)
+      } else {
+        target = try EnclaveKey.read(name).target
+      }
     case "job":
       try require(level == .deny || level == .auto, "Job policies: auto or deny")
       try require(args.count == 4, "Jobs are persistent")

@@ -6,6 +6,8 @@
 
 SecureKeyAgent 用 Swift 编写，通过 macOS 钥匙串和 Secure Enclave 保护密钥。它还提供独立的 ML-DSA-87 文件签名工具。
 
+用 `make app` 构建[SwiftUI 密钥管理器预览版](docs/manager.zh-CN.md)。独立密钥库支持创建 OpenSSH、GnuPG 和 Secure Enclave 密钥，以及为 GPG 主密钥添加子密钥。
+
 | 想做什么 | 从这里开始 | 私钥在哪里使用 |
 |---|---|---|
 | 让 SSH 和 Git 使用已有密钥 | [导入 SSH 密钥](docs/ssh.zh-CN.md) | 钥匙串保存加密副本，OpenSSH 在内存中签名 |

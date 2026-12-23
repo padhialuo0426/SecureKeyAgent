@@ -28,6 +28,9 @@ let vault: URL = {
   if executable.path == installedExecutable.path {
     return home.appendingPathComponent(".local/share/secure-key-agent")
   }
+  if executable.path.hasSuffix("/Contents/Helpers/secure-key-agent") {
+    return home.appendingPathComponent("Library/Application Support/SecureKeyAgent Preview")
+  }
   // Isolate portable copies and integration fixtures from the installed identity.
   return executable.deletingLastPathComponent().appendingPathComponent("vault")
 }()

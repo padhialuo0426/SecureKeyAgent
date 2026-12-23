@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0
+import Foundation
+import KeyModel
+import Testing
+
+@testable import SecureKeyAgent
+
+@Test func keyCatalogAndCompletion() throws {
+  for catalog in [Catalog.ssh, Catalog.gpg, Catalog.enclave] {
+    #expect(Set(catalog.map(\.id)).count == catalog.count)
+    for entry in catalog {
+      try KeyManagerCLI.validateBits(entry, entry.sizes.first ?? 0)
+      #expect(throws: Failure.self) { try KeyManagerCLI.validateBits(entry, -1) }
+      #expect(!entry.roles.isEmpty)
+    }
+  }
+  #expect(Catalog.gpg.filter { $0.pq && !$0.ietf }.count == 18)
+  #expect(Catalog.gpg.filter(\.pq).allSatisfy { $0.roles == ["encr"] })
+  #expect(Catalog.ssh.filter(\.external).count == 2)
+  #expect(Catalog.enclave.count == 6)
+  #expect(Completion.options(["keys", "enclave", "test"]) == Catalog.enclave.map(\.id))
+  #expect(Completion.options(["keys", "subkey", "test", "ky1024_bp512", "0"]) == ["encr"])
+  #expect(!Completion.options(["keys", "gpg", "test"]).contains("cv25519"))
+  #expect(Set(ManagerLanguage.allCases.map { Help.render("keys", language: $0) }).count == 5)
+}
+@Test func hardwarePolicyAndInvalidArguments() throws {
+  for id in ["named/test", "enclave/test"] {
+    var rules = AccessPolicy()
+    #expect(rules.effective(id) == .always)
+    rules.standard = .deny
+    #expect(throws: Failure.self) { try rules.permit(id) }
+  }
+  #expect(throws: Failure.self) { try NamedSSH.directory("../bad") }
+  #expect(throws: Failure.self) { try EnclaveKey.url("-flag") }
+  for a in [
+    ["gpg", "--no-tty", "rsa", "4096", "cert", "1d"],
+    ["gpg", "demo", "cv25519", "0", "cert", "1d"],
+    ["gpg", "demo", "ed25519", "0", "sign", "1d"],
+    ["gpg", "demo", "nistp256", "0", "cert,encr", "1d"],
+    ["gpg", "demo", "ed25519", "0", "cert", "--help"],
+    ["subkey", "test", "ky1024_bp512", "0", "auth", "1d"],
+    ["subkey", "test", "ed448", "0", "cert", "1d"],
+  ] { #expect(throws: Failure.self) { try KeyManagerCLI.main(a) } }
+}

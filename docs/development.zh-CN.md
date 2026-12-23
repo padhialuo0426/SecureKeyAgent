@@ -6,14 +6,17 @@
 
 ## 打开工程
 
-从仓库根目录执行 `open -a Xcode Package.swift`，选择 **SecureKeyAgent** 方案和 **My Mac**。使用 ⌘B 构建，⌘U 运行单元测试，⌘R 在控制台运行。要传参，在 Edit Scheme → Run → Arguments 中逐个添加参数，例如 `probe`。
+从仓库根目录执行 `open -a Xcode Package.swift`，选择 **secure-key-agent** 方案和 **My Mac**。使用 ⌘B 构建，⌘U 运行单元测试，⌘R 在控制台运行。要传参，在 Edit Scheme → Run → Arguments 中逐个添加参数，例如 `probe`。
 
-SwiftPM 使用一个可执行目标和一个单元测试目标。工程链接 macOS 系统库 libbsm，没有外部 Swift 包。部署目标为 macOS 26，构建环境需要包含 ML-DSA、ML-KEM 和对应 Secure Enclave 接口的 SDK。系统 OpenSSH 的算法支持与 GnuPG 版本另行检查。
+SwiftPM 包含 CLI 和 SwiftUI 两个可执行目标、共享的 KeyModel 和单元测试。选择 **SecureKeyAgent-Package** 一起构建。执行 `make app` 打包[独立预览版](manager.zh-CN.md)。工程链接 macOS 系统库 libbsm，没有外部 Swift 包。部署目标为 macOS 26，构建环境需要包含 ML-DSA、ML-KEM 和对应 Secure Enclave 接口的 SDK。系统 OpenSSH 的算法支持与 GnuPG 版本另行检查。
 
 ## 目录
 
 | 路径 | 职责 |
 |---|---|
+| [KeyManager](../Sources/KeyManager/) | SwiftUI 管理窗口和内置命令行调用 |
+| [KeyModel](../Sources/KeyModel/) | 算法目录、语言和公钥元数据 |
+| [Manager](../Sources/SecureKeyAgent/Manager/) | 密钥生成、公钥导出和密钥对检查 |
 | [main.swift](../Sources/SecureKeyAgent/main.swift) | 命令行路由、启动检查与助手入口 |
 | [CLI](../Sources/SecureKeyAgent/CLI/) | 多语言帮助与 Shell 补全 |
 | [Policy](../Sources/SecureKeyAgent/Policy/) | 策略决策、授权与自动化任务 |

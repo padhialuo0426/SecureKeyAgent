@@ -2,7 +2,7 @@
 import Foundation
 
 enum Help {
-  static let topics = ["policy", "ssh", "gpg", "auth", "sign", "completion", "diagnostics"]
+  static let topics = ["keys", "policy", "ssh", "gpg", "auth", "sign", "completion", "diagnostics"]
   static func render(_ topic: String? = nil, language: PromptLanguage = .current) -> String {
     let t = language.text
     var lines = [
@@ -15,6 +15,16 @@ enum Help {
       lines += items.map { "  secure-key-agent " + $0 }
     }
     group(
+      "keys", t("Generate and inspect keys", "生成和查看密钥", "產生和檢視金鑰", "鍵の生成と確認", "키 생성 및 조회"),
+      [
+        "keys catalog", "keys list", "keys public ID", "keys check ID",
+        "keys ssh NAME ALGORITHM BITS", "keys serve NAME", "keys socket NAME",
+        "keys gpg UID ALGORITHM BITS USAGE EXPIRY",
+        "keys subkey PRIMARY_FINGERPRINT ALGORITHM BITS USAGE EXPIRY",
+        "keys enclave NAME ALGORITHM", "keys sign NAME FILE SIGNATURE",
+        "keys verify NAME FILE SIGNATURE",
+      ])
+    group(
       "policy", t("Manage access by key", "按密钥管理访问策略", "依金鑰管理存取政策", "鍵ごとのアクセス設定", "키별 접근 정책"),
       [
         "policy list", "policy default [session|always|deny]", "policy timeout [1|2|5|10|30]",
@@ -23,7 +33,8 @@ enum Help {
         "policy set gpg FINGERPRINT session|always|deny|auto [temporary]",
         "policy set job NAME auto|deny", "policy set native signing always|deny",
         "policy set local identity always|deny",
-        "policy reset ssh|gpg|native|local KEY",
+        "policy set named|enclave NAME always|deny",
+        "policy reset ssh|gpg|native|local|named|enclave KEY",
       ])
     if topic == nil || topic == "policy" {
       lines += [
@@ -107,6 +118,18 @@ enum Help {
       let header = t("Example", "示例", "範例", "例", "예시")
       let detail: String?
       switch topic {
+      case "keys":
+        detail = t(
+          "Use 0 for a fixed size. Expiry accepts 0 or a number with d, w, m or y. See keys catalog for algorithms.",
+          "固定位数填 0，有效期填 0 或数字加 d、w、m、y。算法见 keys catalog。",
+          "固定位元填 0，有效期限填 0 或數字加 d、w、m、y。演算法見 keys catalog。",
+          "固定長は 0。期限は 0 または数字に d、w、m、y を付けます。方式は keys catalog を参照。",
+          "고정 길이는 0, 만료는 0 또는 숫자와 d, w, m, y를 사용하세요. 알고리즘은 keys catalog에서 확인하세요.")
+        lines += [
+          "", header, "  secure-key-agent keys ssh demo ed25519 0",
+          "  secure-key-agent keys enclave files mldsa87",
+          "  secure-key-agent keys gpg 'Demo <demo@example.invalid>' ed25519 0 cert,sign 1y",
+        ]
       case "policy":
         detail = t(
           "Reducing protection requires macOS approval. L0 also needs typed confirmation. A per-key rule overrides the default.",

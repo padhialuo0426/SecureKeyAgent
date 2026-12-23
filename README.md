@@ -6,6 +6,8 @@ Approve SSH and Git signatures, GPG signatures, and GPG decryption on your Mac w
 
 SecureKeyAgent is a Swift command-line tool that uses macOS Keychain and the Secure Enclave. It also supports standalone ML-DSA-87 file signatures.
 
+Run `make app` to build the [SwiftUI Key Manager preview](docs/manager.md). Its separate library supports OpenSSH, GnuPG and Secure Enclave key generation, including new OpenPGP subkeys.
+
 | What you want to do | Where to start | How the private key is used |
 |---|---|---|
 | Use existing keys with SSH and Git | [Import an SSH key](docs/ssh.md) | Keychain stores an encrypted copy. OpenSSH signs in process memory. |

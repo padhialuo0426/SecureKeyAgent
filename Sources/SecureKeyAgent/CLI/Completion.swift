@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import Foundation
 
+#if canImport(KeyModel)
+  import KeyModel
+#endif
+
 enum Completion {
   static let shells = ["zsh", "bash", "fish"]
   static let intervals = SigningWindow.choices.map(String.init)
@@ -8,7 +12,8 @@ enum Completion {
   static func options(_ previous: [String]) -> [String] {
     guard let cmd = previous.first else {
       return [
-        "policy", "ssh", "gpg", "auth", "sign", "verify", "keygen", "vault-path", "security-status",
+        "keys", "policy", "ssh", "gpg", "auth", "sign", "verify", "keygen", "vault-path",
+        "security-status",
         "probe", "check", "completion", "help", "--help",
       ]
     }
@@ -21,7 +26,52 @@ enum Completion {
         (try? SSHIdentity.validateName($0)) != nil
       }.sorted()
     }
+    func names(_ group: String) -> [String] {
+      let native = group == "enclave"
+      let files =
+        (try? KeyManagerCLI.entries(
+          native ? EnclaveKey.folder : NamedSSH.root, extension: native ? ".json" : nil)) ?? []
+      return files.filter { (try? SSHIdentity.validateName($0)) != nil }
+    }
     switch cmd {
+    case "keys":
+      guard let action = args.first else {
+        return [
+          "catalog", "list", "public", "check", "ssh", "gpg", "subkey", "enclave", "serve",
+          "socket", "sign", "verify",
+        ]
+      }
+      if args.count == 1 {
+        if ["serve", "socket"].contains(action) { return names("named") }
+        if ["sign", "verify"].contains(action) { return names("enclave") }
+        if ["public", "check"].contains(action) {
+          return ((try? KeyManagerCLI.inventory().keys) ?? []).filter {
+            action == "public" || ["named", "enclave"].contains($0.protection)
+          }.map(\.id)
+        }
+        if action == "subkey" {
+          return ((try? ManagedGPG.list(PolicyStore.load())) ?? []).filter { $0.parent == nil }.map(
+            \.fingerprint)
+        }
+      }
+      let types: [Algorithm]
+      switch action {
+      case "ssh": types = Catalog.ssh
+      case "enclave": types = Catalog.enclave
+      case "gpg": types = ManagedGPG.algorithms.filter { $0.roles.contains("cert") }
+      case "subkey": types = ManagedGPG.algorithms
+      default: return []
+      }
+      if args.count == 2 { return types.map(\.id) }
+      guard action != "enclave", args.count >= 3,
+        let type = types.first(where: { $0.id == args[2] })
+      else { return [] }
+      if args.count == 3 { return type.sizes.isEmpty ? ["0"] : type.sizes.map(String.init) }
+      if args.count == 4 && action == "gpg" { return ["cert", "cert,sign"] }
+      if args.count == 4 && action == "subkey" { return type.roles.filter { $0 != "cert" } }
+      if args.count == 5 && ["gpg", "subkey"].contains(action) {
+        return ["1d", "1y", "2y", "5y", "0"]
+      }
     case "help": return args.isEmpty ? Help.topics : []
     case "completion": return args.isEmpty ? shells : []
     case "auth":
@@ -34,13 +84,15 @@ enum Completion {
       if args == ["timeout"] { return intervals }
       if args[0] == "set" || args[0] == "reset" {
         if args.count == 1 {
-          return ["ssh", "gpg", "native", "local"] + (args[0] == "set" ? ["job"] : [])
+          return ["ssh", "gpg", "native", "local", "named", "enclave"]
+            + (args[0] == "set" ? ["job"] : [])
         }
         if args.count == 2 {
           switch args[1] {
           case "ssh": return sshNames()
           case "job": return jobs()
           case "native": return ["signing"]
+          case "named", "enclave": return names(args[1])
           case "local": return ["identity"]
           case "gpg": return (try? GPGKey.list().map(\.fingerprint)) ?? []
           default: return []
@@ -48,7 +100,8 @@ enum Completion {
         }
         if args[0] == "set", args.count == 3 {
           if args[1] == "job" { return ["auto", "deny"] }
-          return ["local", "native"].contains(args[1]) ? ["always", "deny"] : personal + ["auto"]
+          return ["local", "native", "named", "enclave"].contains(args[1])
+            ? ["always", "deny"] : personal + ["auto"]
         }
         if args[0] == "set", args.count == 4, args[3] == "auto" {
           return args[1] == "ssh"

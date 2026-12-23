@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+import Foundation
+
+public enum Provider: String, Codable, CaseIterable, Identifiable, Sendable {
+  case ssh, gpg, enclave
+  public var id: String { rawValue }
+  public var title: String {
+    switch self {
+    case .ssh: "OpenSSH"
+    case .gpg: "GnuPG"
+    case .enclave: "Secure Enclave"
+    }
+  }
+}
+public struct Algorithm: Codable, Identifiable, Hashable, Sendable {
+  public let id: String
+  public let title: String
+  public let roles: [String]
+  public let sizes: [Int]
+  public let legacy: Bool
+  public let external: Bool
+  public let pq: Bool
+  public var ietf: Bool { id.hasPrefix("ietf") || id.hasPrefix("mlk") }
+  public init(
+    _ id: String, _ title: String, _ roles: [String], sizes: [Int] = [], legacy: Bool = false,
+    external: Bool = false, pq: Bool = false
+  ) {
+    self.id = id
+    self.title = title
+    self.roles = roles
+    self.sizes = sizes
+    self.legacy = legacy
+    self.external = external
+    self.pq = pq
+  }
+}
+public struct KeyInfo: Codable, Identifiable, Sendable {
+  public let id: String
+  public let provider: Provider
+  public let name: String
+  public let algorithm: String
+  public let fingerprint: String
+  public let roles: [String]
+  public let parent: String?
+  public let formatID: String?
+  public var ietfPrimary: Bool { provider == .gpg && parent == nil && formatID == "ietf27" }
+  public let expires: Int?
+  public let protection: String
+  public let level: String
+  public let policyGroup: String?
+  public let policyName: String?
+  public init(
+    _ id: String, _ provider: Provider, _ name: String, _ algorithm: String, _ fingerprint: String,
+    _ roles: [String], _ protection: String, _ level: String, parent: String? = nil,
+    expires: Int? = nil, policyGroup: String? = nil, policyName: String? = nil,
+    formatID: String? = nil
+  ) {
+    self.id = id
+    self.provider = provider
+    self.name = name
+    self.algorithm = algorithm
+    self.fingerprint = fingerprint
+    self.roles = roles
+    self.parent = parent
+    self.expires = expires
+    self.protection = protection
+    self.level = level
+    self.policyGroup = policyGroup
+    self.policyName = policyName
+    self.formatID = formatID
+  }
+}
+public struct Inventory: Codable, Sendable {
+  public let keys: [KeyInfo]
+  public let algorithms: [String: [Algorithm]]
+  public let warnings: [String]
+  public let sshMinutes: Int
+  public let gpgMinutes: Int
+  public let defaultLevel: String
+  public init(
+    keys: [KeyInfo], algorithms: [String: [Algorithm]], warnings: [String], sshMinutes: Int,
+    gpgMinutes: Int, defaultLevel: String
+  ) {
+    self.keys = keys
+    self.algorithms = algorithms
+    self.warnings = warnings
+    self.sshMinutes = sshMinutes
+    self.gpgMinutes = gpgMinutes
+    self.defaultLevel = defaultLevel
+  }
+}
+public enum Catalog {
+  public static let ssh: [Algorithm] = [
+    Algorithm("mldsa44-ed25519", "ML-DSA-44 + Ed25519", ["sign", "auth"], pq: true),
+    Algorithm("ed25519", "Ed25519", ["sign", "auth"]),
+    Algorithm("ecdsa", "ECDSA", ["sign", "auth"], sizes: [521, 384, 256]),
+    Algorithm("rsa", "RSA", ["sign", "auth"], sizes: [4096, 3072, 2048, 8192]),
+    Algorithm("ed25519-sk", "Ed25519 · FIDO", ["sign", "auth"], external: true),
+    Algorithm("ecdsa-sk", "ECDSA P-256 · FIDO", ["sign", "auth"], external: true),
+  ]
+  public static let enclave: [Algorithm] = [
+    Algorithm("mldsa87", "ML-DSA-87", ["sign"], pq: true),
+    Algorithm("mldsa65", "ML-DSA-65", ["sign"], pq: true),
+    Algorithm("mlkem1024", "ML-KEM-1024", ["kem"], pq: true),
+    Algorithm("mlkem768", "ML-KEM-768", ["kem"], pq: true),
+    Algorithm("p256-sign", "P-256 · ECDSA", ["sign"]),
+    Algorithm("p256-agree", "P-256 · ECDH", ["agree"]),
+  ]
+  public static let curves = [
+    ("cv25519", "X25519", "cv25519"), ("cv448", "X448", "cv448"),
+    ("brainpoolP512r1", "Brainpool P-512", "bp512"),
+    ("brainpoolP384r1", "Brainpool P-384", "bp384"),
+    ("brainpoolP256r1", "Brainpool P-256", "bp256"),
+    ("nistp521", "NIST P-521", "nistp521"), ("nistp384", "NIST P-384", "nistp384"),
+    ("nistp256", "NIST P-256", "nistp256"), ("secp256k1", "secp256k1", "secp256k1"),
+  ]
+  public static let gpg: [Algorithm] = {
+    let sign = ["cert", "sign", "auth"]
+    var results = [Algorithm("ed25519", "Ed25519", sign), Algorithm("ed448", "Ed448", sign)]
+    for (id, name, _) in curves {
+      results.append(Algorithm(id, name, id.hasPrefix("cv") ? ["encr"] : sign + ["encr"]))
+    }
+    results.append(Algorithm("rsa", "RSA", sign + ["encr"], sizes: [4096, 3072, 2048]))
+    for bits in [1024, 768] {
+      for (_, name, suffix) in curves {
+        results.append(
+          Algorithm("ky\(bits)_\(suffix)", "ML-KEM-\(bits) + " + name, ["encr"], pq: true))
+      }
+    }
+    results += [
+      Algorithm("ietf27", "Ed25519 · RFC 9580", sign),
+      Algorithm("ietf25", "X25519 · RFC 9580", ["encr"]),
+      Algorithm("mlk768", "ML-KEM-768 + X25519 · RFC 9980", ["encr"], pq: true),
+      Algorithm("mlk768_np384", "ML-KEM-768 + P-384 · RFC 9980", ["encr"], pq: true),
+      Algorithm("mlk768_bp384", "ML-KEM-768 + Brainpool P-384 · RFC 9980", ["encr"], pq: true),
+    ]
+    results.append(Algorithm("dsa", "DSA", sign, sizes: [3072, 2048], legacy: true))
+    results.append(Algorithm("elg", "ElGamal", ["encr"], sizes: [4096, 3072, 2048], legacy: true))
+    return results
+  }()
+}
+
+// Language selection affects only our reason, never system buttons or the authorization policy.
+public enum ManagerLanguage: CaseIterable, Sendable {
+  case en, simplified, traditional, ja, ko
+
+  public static var current: Self { resolve(Locale.preferredLanguages) }
+
+  public static func resolve(_ choices: [String]) -> Self {
+    for code in choices {
+      let language = Locale.Language(identifier: code)
+      switch language.languageCode?.identifier {
+      case "en": return .en
+      case "ja": return .ja
+      case "ko": return .ko
+      case "zh": return language.script?.identifier == "Hant" ? .traditional : .simplified
+      default: continue
+      }
+    }
+    return .en
+  }
+
+  public func text(_ en: String, _ cn: String, _ tw: String, _ ja: String, _ ko: String) -> String {
+    switch self {
+    case .en: return en
+    case .simplified: return cn
+    case .traditional: return tw
+    case .ja: return ja
+    case .ko: return ko
+    }
+  }
+}

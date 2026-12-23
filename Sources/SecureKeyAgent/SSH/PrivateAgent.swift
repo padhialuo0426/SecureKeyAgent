@@ -35,7 +35,7 @@ enum PrivateAgent {
   }
   static func withKey<T>(
     _ bytes: UnsafeMutableRawBufferPointer, wipeAfterWrite: Bool, local: Bool = false,
-    job: String? = nil,
+    job: String? = nil, named: String? = nil,
     _ body: (AgentSocket) throws -> T
   ) throws -> T {
     let staging = URL(fileURLWithPath: "/tmp/ska-" + UUID().uuidString)
@@ -60,14 +60,16 @@ enum PrivateAgent {
       try require(
         socket.packet(timeout: 4) == Data([12, 0, 0, 0, 0]),
         "OpenSSH private socket activation unavailable")
-      try load(bytes, path: loader, agent: socket, local: local, job: job, wipe: wipeAfterWrite)
+      try load(
+        bytes, path: loader, agent: socket, local: local, job: job, named: named,
+        wipe: wipeAfterWrite)
       return try body(socket)
     }
   }
 
   private static func load(
     _ material: UnsafeMutableRawBufferPointer, path: String, agent: AgentSocket, local: Bool,
-    job: String?,
+    job: String?, named: String?,
     wipe: Bool
   ) throws {
     let server = try listener(path)
@@ -79,6 +81,10 @@ enum PrivateAgent {
     if let job {
       environment["SKA_JOB"] = job
       environment["SSH_ASKPASS"] = vault.appendingPathComponent("job-askpass").path
+    }
+    if let named {
+      environment["SKA_NAMED"] = named
+      environment["SSH_ASKPASS"] = try helper("named-askpass").path
     }
     if !local {
       environment["SSH_ASKPASS_REQUIRE"] = "never"

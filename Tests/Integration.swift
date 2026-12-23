@@ -11,13 +11,13 @@ let fm = FileManager.default
 let root = URL(fileURLWithPath: fm.currentDirectoryPath)
 func integration() throws {
   umask(0o077)
-  let temp = URL(fileURLWithPath: "/tmp/ska-test-" + UUID().uuidString)
+  let temp = URL(fileURLWithPath: "/tmp/ska test-" + UUID().uuidString)
   try fm.createDirectory(at: temp, withIntermediateDirectories: false)
   defer { try? fm.removeItem(at: temp) }
   let app = temp.appendingPathComponent("secure-key-agent").path
   let vault = temp.appendingPathComponent("vault")
   let allow = vault.appendingPathComponent("fixture-approved")
-  let sock = vault.appendingPathComponent("agent.sock").path
+  var sock = vault.appendingPathComponent("agent.sock").path
   func start(_ bin: String, _ args: [String], pipe: Pipe? = nil) throws -> Process {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: bin)
@@ -53,7 +53,7 @@ func integration() throws {
       "-lbsm", "-swift-version", "6", "-target", "arm64-apple-macos26.0", "-D",
       "INTEGRATION_FIXTURE", "-o",
       app,
-    ] + sources)
+    ] + sources + [root.appendingPathComponent("Sources/KeyModel/KeyModel.swift").path])
   try fm.createDirectory(at: vault, withIntermediateDirectories: false)
   try Data().write(to: allow)
   try run(app, ["ssh", "_mux", "demo", String(repeating: "a", count: 40)], ok: false)
@@ -136,6 +136,37 @@ func integration() throws {
     }
     print("PASS · " + algorithm)
   }
+  for (kind, size) in [
+    ("ed25519", 0), ("rsa", 2048), ("ecdsa", 256), ("ecdsa", 384), ("ecdsa", 521),
+    ("mldsa44-ed25519", 0),
+  ] {
+    let name = "demo-" + kind + String(size)
+    let args = ["keys", "ssh", name, kind, String(size)]
+    try run(app, args)
+    try run(app, args, ok: false)
+    try run(app, ["keys", "check", "named:" + name])
+    let pub = try run(app, ["keys", "public", "named:" + name])
+    try pub.write(to: temp.appendingPathComponent("named.pub"))
+    sock = String(decoding: try run(app, ["keys", "socket", name]), as: UTF8.self)
+      .trimmingCharacters(in: .newlines)
+    guard sock.hasPrefix(vault.path + "/n-") else { throw TestFailure("Named socket path") }
+    let server = try start(app, ["keys", "serve", name])
+    defer {
+      if server.isRunning { kill(server.processIdentifier, SIGTERM) }
+      server.waitUntilExit()
+    }
+    for _ in 0..<200 {
+      if fm.fileExists(atPath: sock) { break }
+      usleep(10000)
+    }
+    try run("/usr/bin/ssh-add", ["-T", "named.pub"])
+    try run(app, ["policy", "set", "named", name, "deny"])
+    try run("/usr/bin/ssh-add", ["-T", "named.pub"], ok: false)
+    guard try run(app, ["keys", "public", "named:" + name]) == pub else {
+      throw TestFailure("Public key changed under deny")
+    }
+    print("PASS · named " + name)
+  }
   try run(app, ["gpg", "init"])
   let config = vault.appendingPathComponent("gpg/gpg-agent.conf")
   let originalConfig = try Data(contentsOf: config)
@@ -148,14 +179,28 @@ func integration() throws {
     try run(app, ["gpg", "--batch", "--no-tty"] + args, ok: ok)
   }
   try gpg(["--homedir", "unused", "--list-keys"], ok: false)
-  try gpg(["--quick-gen-key", "Test <test@example.invalid>", "brainpoolP512r1", "cert,sign", "1d"])
+  try run(
+    app, ["keys", "gpg", "Test <test@example.invalid>", "brainpoolP512r1", "0", "cert,sign", "1d"])
   let listing = String(decoding: try gpg(["--with-colons", "--list-keys"]), as: UTF8.self)
   guard
     let fp = listing.split(separator: "\n").first(where: { $0.hasPrefix("fpr:") })?.split(
       separator: ":"
     ).last
   else { throw TestFailure("Missing fingerprint") }
-  try gpg(["--quick-add-key", String(fp), "ky1024_bp512", "encr", "1d"])
+  try run(app, ["keys", "subkey", String(fp), "ky1024_bp512", "0", "encr", "1d"])
+  let inventory =
+    try JSONSerialization.jsonObject(with: run(app, ["keys", "list"])) as? [String: Any]
+  let items = (inventory?["keys"] as? [[String: Any]])?.filter {
+    $0["provider"] as? String == "gpg"
+  }
+  guard let items, items.count == 2, items[1]["parent"] as? String == String(fp),
+    let id = items[1]["id"] as? String,
+    try run(app, ["keys", "public", id]).starts(
+      with: Data("-----BEGIN PGP PUBLIC KEY BLOCK-----".utf8))
+  else { throw TestFailure("GPG inventory or public certificate failed") }
+  try run(app, ["keys", "subkey", String(fp), "ky1024_bp512", "0", "sign", "1d"], ok: false)
+  try run(app, ["keys", "ssh", "../outside", "ed25519", "0"], ok: false)
+  try run(app, ["keys", "enclave", "unsafe", "unknown"], ok: false)
   let data = Data("temporary message".utf8)
   try data.write(to: temp.appendingPathComponent("message"))
   try gpg(["-r", String(fp), "-o", "msg.gpg", "--sign", "--encrypt", "message"])
@@ -217,6 +262,28 @@ func integration() throws {
   try run(app, ["policy", "reset", "gpg", fprs[1]])
   guard try gpg(decrypt) == data else { throw TestFailure("Subkey reset failed") }
   print("PASS · GPG proxy and per-key policies")
+  let catalog = String(decoding: try run(app, ["keys", "catalog"]), as: UTF8.self)
+  if catalog.contains("ietf27") {
+    try run(
+      app, ["keys", "gpg", "Format <format@example.invalid>", "ietf27", "0", "cert,sign", "1d"])
+    let table = String(
+      decoding: try gpg(["--allow-9980", "--with-colons", "--list-keys", "format@example.invalid"]),
+      as: UTF8.self)
+    guard
+      let owner = table.split(separator: "\n").first(where: { $0.hasPrefix("fpr:") })?.split(
+        separator: ":"
+      ).last
+    else { throw TestFailure("RFC primary") }
+    try run(app, ["keys", "subkey", String(owner), "mlk768", "0", "encr", "1d"])
+    try gpg([
+      "--allow-9980", "-u", String(owner), "-r", String(owner), "-o", "rfc.gpg", "--sign",
+      "--encrypt", "message",
+    ])
+    guard try gpg(["--allow-9980", "--decrypt", "rfc.gpg"]) == data else {
+      throw TestFailure("RFC round trip")
+    }
+    print("PASS · GnuPG RFC 9580/9980")
+  }
 }
 do { try integration() } catch {
   print("FAIL", error)

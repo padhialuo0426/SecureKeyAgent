@@ -6,14 +6,17 @@
 
 ## Open the project
 
-From the repository root, run `open -a Xcode Package.swift`. Select the **SecureKeyAgent** scheme and **My Mac**. Use ⌘B to build, ⌘U to run unit tests, and ⌘R to run the CLI in the console. To pass arguments, open Edit Scheme → Run → Arguments and add each argument separately. Try `probe` first.
+From the repository root, run `open -a Xcode Package.swift`. Select the **secure-key-agent** scheme and **My Mac**. Use ⌘B to build, ⌘U to run unit tests, and ⌘R to run the CLI in the console. To pass arguments, open Edit Scheme → Run → Arguments and add each argument separately. Try `probe` first.
 
-The Swift package has one executable target and one unit test target. It links against the macOS system library libbsm and has no external Swift package dependencies. The deployment target is macOS 26. The build SDK must include ML-DSA, ML-KEM, and their Secure Enclave APIs. Check the system OpenSSH algorithms and GnuPG version separately.
+The Swift package contains the CLI, the SwiftUI executable, their shared KeyModel and unit tests. Build both executables with **SecureKeyAgent-Package**. Use `make app` to bundle the [isolated preview](manager.md). It links against the macOS system library libbsm and has no external Swift package dependencies. The deployment target is macOS 26. The build SDK must include ML-DSA, ML-KEM, and their Secure Enclave APIs. Check the system OpenSSH algorithms and GnuPG version separately.
 
 ## Project layout
 
 | Path | Responsibility |
 |---|---|
+| [KeyManager](../Sources/KeyManager/) | SwiftUI views and bundled CLI access |
+| [KeyModel](../Sources/KeyModel/) | Algorithm catalog, languages and public metadata |
+| [Manager](../Sources/SecureKeyAgent/Manager/) | Key generation, public export and key checks |
 | [main.swift](../Sources/SecureKeyAgent/main.swift) | CLI routing, startup checks, and helper entry points |
 | [CLI](../Sources/SecureKeyAgent/CLI/) | Localized help and shell completion |
 | [Policy](../Sources/SecureKeyAgent/Policy/) | Access decisions, grants, and job identities |

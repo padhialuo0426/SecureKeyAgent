@@ -19,6 +19,30 @@ struct Envelope: Codable, Equatable {
   let ct: Data
   var deviceOwner: Bool? = nil
   var sealedSecret: Data? = nil
+  static func fileProtection() throws -> Self {
+    #if INTEGRATION_FIXTURE
+      return Envelope(key: Data(), ct: Data(repeating: 7, count: 32))
+    #else
+      let key = try WrappingKey(accessControl: policy())
+      let pair = try key.publicKey.encapsulate()
+      return Envelope(key: key.dataRepresentation, ct: pair.encapsulated, deviceOwner: true)
+    #endif
+  }
+  func unlockFile(reason: String, binding: Data, approval: SigningAuthorization? = nil) throws
+    -> SymmetricKey
+  {
+    #if INTEGRATION_FIXTURE
+      try require(
+        key.isEmpty
+          && fm.fileExists(atPath: vault.appendingPathComponent("fixture-approved").path),
+        "Fixture denied")
+      return SymmetricKey(data: ct)
+    #else
+      return try unlock(
+        reason: reason,
+        binding: binding, approval: approval)
+    #endif
+  }
 }
 enum Passphrase: String {
   case ssh = "SSH"
@@ -29,29 +53,15 @@ enum Passphrase: String {
       try regular(file)
       return
     }
-    #if INTEGRATION_FIXTURE
-      let box = Envelope(key: Data(), ct: Data(repeating: 7, count: 32))
-    #else
-      let key = try WrappingKey(accessControl: policy())
-      let pair = try key.publicKey.encapsulate()
-      let box = Envelope(key: key.dataRepresentation, ct: pair.encapsulated, deviceOwner: true)
-    #endif
+    let box = try Envelope.fileProtection()
     try JSONEncoder().encode(box).write(to: file, options: .withoutOverwriting)
   }
   private func secret(approval: SigningAuthorization?, reason: String?) throws -> SymmetricKey {
     try regular(file)
     let box = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: file))
-    #if INTEGRATION_FIXTURE
-      try require(
-        box.key.isEmpty
-          && fm.fileExists(atPath: vault.appendingPathComponent("fixture-approved").path),
-        "Fixture denied")
-      let raw = SymmetricKey(data: box.ct)
-    #else
-      let raw = try box.unlock(
-        reason: reason ?? (self == .ssh ? TouchIDPrompt.legacySSH : .gpg).reason(),
-        binding: binding, approval: approval)
-    #endif
+    let raw = try box.unlockFile(
+      reason: reason ?? (self == .ssh ? TouchIDPrompt.legacySSH : .gpg).reason(), binding: binding,
+      approval: approval)
     // The v1 domain is part of the original key format. Renaming it changes the passphrase.
     return HKDF<SHA256>.deriveKey(
       inputKeyMaterial: raw, info: Data("TouchBridge/1/\(rawValue)".utf8), outputByteCount: 32)
