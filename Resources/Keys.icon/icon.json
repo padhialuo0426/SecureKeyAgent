@@ -1,0 +1,19 @@
+{
+  "fill": { "automatic-gradient": "extended-srgb:0.25882,0.30980,0.34510,1.00000" },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "Key.svg",
+          "name": "Porcelain key",
+          "glass": true
+        }
+      ],
+      "name": "Key",
+      "shadow": { "kind": "neutral", "opacity": 0.48 },
+      "specular": true,
+      "translucency": { "enabled": true, "value": 0.15 }
+    }
+  ],
+  "supported-platforms": { "squares": [ "macOS" ] }
+}

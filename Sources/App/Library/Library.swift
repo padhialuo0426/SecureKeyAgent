@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: Apache-2.0
+import Foundation
+import KeyModel
+import Security
+import SwiftUI
+
+func tr(_ en: String, _ cn: String, _ tw: String, _ ja: String, _ ko: String) -> String {
+  ManagerLanguage.current.text(en, cn, tw, ja, ko)
+}
+func roleName(_ role: String) -> String {
+  switch role {
+  case "sign": tr("Signing", "签名", "簽章", "署名", "서명")
+  case "cert": tr("Certification", "认证", "認證", "証明", "인증서 발급")
+  case "encr": tr("Encryption", "加密", "加密", "暗号化", "암호화")
+  case "auth": tr("Authentication", "身份验证", "身分驗證", "認証", "인증")
+  case "kem": tr("Key encapsulation", "密钥封装", "金鑰封裝", "鍵カプセル化", "키 캡슐화")
+  case "agree": tr("Key agreement", "密钥协商", "金鑰協議", "鍵共有", "키 합의")
+  default: role
+  }
+}
+func sshSource(_ group: String) -> String {
+  switch group {
+  case "ssh": tr("Imported · Keychain", "已导入 · 钥匙串", "已匯入 · 鑰匙圈", "読み込み済み · キーチェーン", "가져온 키 · 키체인")
+  case "job": tr("Automation job", "自动化任务", "自動化工作", "自動化ジョブ", "자동화 작업")
+  case "local": tr("Local identity", "本地文件身份", "本機檔案身分", "ローカル ID", "로컬 ID")
+  default:
+    tr(
+      "Named SSH key", "命名 SSH 密钥", "具名 SSH 金鑰", "名前付き SSH 鍵", "명명된 SSH 키")
+  }
+}
+func policyName(_ level: String) -> String {
+  switch level {
+  case "session": "L1 · " + tr("Terminal session", "终端会话", "終端機工作階段", "端末セッション", "터미널 세션")
+  case "always": "L2 · " + tr("Ask every time", "每次验证", "每次驗證", "毎回確認", "항상 확인")
+  case "deny": "L3 · " + tr("Blocked", "禁止使用", "禁止使用", "使用禁止", "사용 차단")
+  case "auto": "L0 · " + tr("Unattended", "无人值守", "無人值守", "無人利用", "무인 사용")
+  default: level
+  }
+}
+extension Color {
+  static let slateAccent = Color(red: 0.32, green: 0.42, blue: 0.49)
+}
+extension KeyModel.Provider {
+  var icon: String {
+    switch self {
+    case .ssh: "terminal.fill"
+    case .gpg: "envelope.fill"
+    case .enclave: "cpu.fill"
+    }
+  }
+  var color: Color {
+    switch self {
+    case .ssh: .slateAccent
+    case .gpg: .purple
+    case .enclave: .teal
+    }
+  }
+  var summary: String {
+    switch self {
+    case .ssh:
+      tr("SSH authentication and signing", "SSH 身份验证与签名", "SSH 身分驗證與簽章", "SSH 認証と署名", "SSH 인증 및 서명")
+    case .gpg:
+      tr(
+        "OpenPGP identities and subkeys", "OpenPGP 身份和子密钥", "OpenPGP 身分與子金鑰", "OpenPGP ID と副鍵",
+        "OpenPGP ID 및 하위 키")
+    case .enclave:
+      tr(
+        "Hardware signing, agreement and KEM", "硬件签名、密钥协商与封装", "硬體簽章、金鑰協議與封裝", "ハードウェア署名、鍵共有と KEM",
+        "하드웨어 서명, 키 합의 및 KEM")
+    }
+  }
+}
+
+struct RequestError: LocalizedError {
+  let errorDescription: String?
+  init(_ text: String) { errorDescription = text }
+}
+enum Backend {
+  static var tool: URL {
+    let bundle = Bundle.main.bundleURL
+    return bundle.pathExtension == "app"
+      ? bundle.appendingPathComponent("Contents/Helpers/" + ManagerBuild.helper)
+      : bundle.appendingPathComponent("secure-key-agent")
+  }
+  static func call(_ args: [String]) async throws -> Data {
+    try await Task.detached(priority: .userInitiated) {
+      let url = tool
+      guard url.resolvingSymlinksInPath().path == url.path
+      else { throw RequestError("Invalid manager helper") }
+      if ManagerBuild.production {
+        var app: SecStaticCode?
+        let flags = SecCSFlags(rawValue: 0)
+        guard Bundle.main.bundleIdentifier == ManagerBuild.identifier,
+          SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, flags, &app) == errSecSuccess,
+          let app,
+          SecStaticCodeCheckValidity(app, SecCSFlags(rawValue: kSecCSCheckNestedCode), nil)
+            == errSecSuccess
+        else { throw RequestError("Cannot verify SecureKeyAgent.app and its helper") }
+      }
+      let process = Process()
+      let output = Pipe()
+      let errors = Pipe()
+      process.executableURL = url
+      process.arguments = args
+      process.standardInput = FileHandle.nullDevice
+      process.standardOutput = output
+      process.standardError = errors
+      process.environment = ["PATH": "/usr/bin:/bin:/opt/homebrew/bin", "HOME": NSHomeDirectory()]
+      try process.run()
+      let log = Task.detached { errors.fileHandleForReading.readDataToEndOfFile() }
+      let result = output.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      let diagnostic = await log.value
+      guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+        let message = String(decoding: diagnostic.suffix(1400), as: UTF8.self)
+        throw RequestError(
+          message.isEmpty ? "SecureKeyAgent exited (\(process.terminationStatus))" : message)
+      }
+      return result
+    }.value
+  }
+}
+
+struct Draft: Identifiable {
+  let id = UUID()
+  var provider: KeyModel.Provider
+  var parent: KeyInfo?
+}
+@MainActor @Observable final class Library {
+  private let call: @Sendable ([String]) async throws -> Data
+  init(call: @escaping @Sendable ([String]) async throws -> Data = Backend.call) {
+    self.call = call
+  }
+  var inventory: Inventory?
+  var selected: String?
+  var filter: KeyModel.Provider?
+  var search = ""
+  var draft: Draft?
+  var busy = false
+  var problem: String?
+  var notice = ""
+  var keys: [KeyInfo] { inventory?.keys ?? [] }
+  var visible: [KeyInfo] {
+    keys.filter { k in
+      (filter == nil || filter == k.provider)
+        && (search.isEmpty
+          || [k.name, k.algorithm, k.fingerprint].contains {
+            $0.localizedStandardContains(search)
+          })
+    }
+  }
+  var current: KeyInfo? { visible.first { $0.id == selected } ?? visible.first }
+  var newKey: String { tr("New Key", "新建密钥", "新增金鑰", "新規鍵", "새 키") }
+  func algorithms(_ provider: KeyModel.Provider) -> [Algorithm] {
+    inventory?.algorithms[provider.rawValue] ?? []
+  }
+  func run(_ operation: @escaping @MainActor () async throws -> Void) {
+    guard !busy else { return }
+    busy = true
+    notice = ""
+    Task {
+      defer { busy = false }
+      do { try await operation() } catch { problem = error.localizedDescription }
+    }
+  }
+  func update() async throws {
+    do {
+      let data = try await call(["keys", "list"])
+      inventory = try JSONDecoder().decode(Inventory.self, from: data)
+    } catch {
+      inventory = nil
+      throw error
+    }
+  }
+  func refresh() { run { try await self.update() } }
+  private func reloadAfterChange() async throws {
+    do { try await update() } catch {
+      let text = tr(
+        "Operation completed. Refresh the library before retrying.",
+        "操作已完成，但刷新失败。请先刷新密钥库，避免重复操作。", "操作已完成，請先重新整理金鑰庫。",
+        "操作は完了しました。再試行の前に更新してください。", "작업이 완료되었습니다. 다시 시도하기 전에 새로 고치세요.")
+      throw RequestError(text + "\n" + error.localizedDescription)
+    }
+  }
+  func create(_ arguments: [String]) {
+    guard !busy else { return }
+    draft = nil
+    run {
+      let reply = try await self.call(["keys"] + arguments)
+      let id = String(decoding: reply, as: UTF8.self).trimmingCharacters(in: .newlines)
+      try await self.reloadAfterChange()
+      guard let added = self.keys.first(where: { $0.id == id }) else {
+        self.inventory = nil
+        throw RequestError(
+          tr(
+            "Key created. Refresh to locate it before retrying.",
+            "已生成密钥，但列表未显示。请先刷新，避免重复生成。", "已產生金鑰，請重新整理。", "鍵を作成しました。更新してください。",
+            "키가 생성되었습니다. 새로 고치세요."))
+      }
+      self.search = ""
+      self.filter = added.provider
+      self.selected = added.id
+      self.notice = tr("Key created", "密钥已生成", "已產生金鑰", "鍵を作成しました", "키 생성 완료")
+    }
+  }
+  func perform(_ args: [String]) {
+    run {
+      _ = try await self.call(args)
+      try await self.reloadAfterChange()
+      self.notice = tr("Completed", "操作成功", "操作成功", "完了しました", "완료됨")
+    }
+  }
+  func copy(_ value: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(value, forType: .string)
+    notice = tr("Copied", "已复制", "已複製", "コピーしました", "복사됨")
+  }
+  func exportKey(_ key: KeyInfo) {
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue =
+      key.provider == .gpg
+      ? String((key.parent ?? key.fingerprint).suffix(16)) + ".asc" : key.name + ".pub"
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    run {
+      let data = try await self.call(["keys", "public", key.id])
+      try data.write(to: url, options: .withoutOverwriting)
+      self.notice = tr("Public key saved", "公钥已保存", "已儲存公開金鑰", "公開鍵を保存しました", "공개 키 저장됨")
+    }
+  }
+  func file(_ key: KeyInfo, sign: Bool) {
+    let open = NSOpenPanel()
+    open.message = tr("Choose the original file", "选择原文件", "選擇原始檔案", "元のファイルを選択", "원본 파일 선택")
+    guard open.runModal() == .OK, let source = open.url else { return }
+    let panel: NSSavePanel = sign ? NSSavePanel() : NSOpenPanel()
+    panel.message = tr("Detached signature", "独立签名文件", "分離式簽章檔", "分離署名", "분리된 서명")
+    if sign { panel.nameFieldStringValue = source.lastPathComponent + ".sig" }
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    if key.protection == "native" {
+      let directory = ManagerBuild.directory(
+        home: .homeDirectory, binary: Backend.tool)
+      let pub = directory.appendingPathComponent("signing.pub")
+      perform(
+        sign ? ["sign", source.path, url.path] : ["verify", pub.path, source.path, url.path])
+    } else {
+      perform(["keys", sign ? "sign" : "verify", key.name, source.path, url.path])
+    }
+  }
+}
+
+// Use the property wrapper on Command Line Tools SDKs without SwiftUIMacros.
+typealias ViewState<Value> = SwiftUI.State<Value>

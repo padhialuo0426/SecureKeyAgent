@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: Apache-2.0
+import KeyModel
+import ServiceManagement
+import SwiftUI
+
+extension AgentState {
+  var title: String {
+    switch self {
+    case .off: tr("Off", "未启用", "未啟用", "オフ", "꺼짐")
+    case .approval: tr("Needs macOS approval", "等待系统批准", "等待系統核准", "承認が必要", "승인 필요")
+    case .starting:
+      tr("Registered · not ready", "已注册 · 尚未就绪", "已註冊 · 尚未就緒", "登録済み・準備中", "등록됨 · 대기 중")
+    case .running: tr("Running", "运行中", "執行中", "実行中", "실행 중")
+    case .occupied: tr("Socket in use", "套接字已占用", "通訊端已佔用", "使用中", "사용 중")
+    }
+  }
+}
+
+struct ServicesView: View {
+  let store: Library
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var phase
+  @ViewState private var controller = ServiceController()
+  @ViewState private var states = [BackgroundAgent: AgentState]()
+  @ViewState private var source = "imported"
+  @ViewState private var busy = false
+  @ViewState private var problem: String?
+  @ViewState private var copied = false
+
+  static var title: String {
+    tr("Background Services", "后台服务", "背景服務", "バックグラウンドサービス", "백그라운드 서비스")
+  }
+  private var choices: [KeyInfo] {
+    store.keys.filter { ["named", "local"].contains($0.protection) }
+  }
+  private var hasImported: Bool { store.keys.contains { $0.protection == "ssh" } }
+  private var selectedExists: Bool {
+    source == "imported" ? hasImported : choices.contains { $0.id == source }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text(Self.title).font(.title2.bold())
+      Text(
+        tr(
+          "Services start at login and keep running after the window closes.",
+          "在登录时启动，退出应用后继续运行。", "登入時啟動，退出應用程式後繼續執行。",
+          "ログイン時に起動し、アプリ終了後も動作します。", "로그인 시 시작하며 앱 종료 후에도 계속 실행됩니다.")
+      )
+      .foregroundStyle(.secondary)
+      ForEach(BackgroundAgent.allCases) { agent in
+        GroupBox {
+          VStack(alignment: .leading, spacing: 10) {
+            HStack {
+              Label(
+                agent.rawValue.uppercased(), systemImage: agent == .ssh ? "terminal" : "envelope"
+              )
+              .font(.headline)
+              Spacer()
+              if let state = states[agent] {
+                Label(
+                  state.title, systemImage: state == .running ? "checkmark.circle.fill" : "circle"
+                )
+                .foregroundStyle(state == .running ? Color.green : Color.secondary)
+              }
+            }
+            if agent == .ssh {
+              Picker(tr("Identities", "提供密钥", "提供金鑰", "鍵", "키"), selection: $source) {
+                Text(tr("Imported keys", "已导入的密钥", "已匯入的金鑰", "読み込み済み", "가져온 키")).tag("imported")
+                ForEach(choices) { key in Text(key.name + " · " + key.algorithm).tag(key.id) }
+              }
+              .disabled(states[agent] != .off)
+              if !selectedExists {
+                Text(
+                  tr(
+                    "Create an SSH key first or choose an existing one.",
+                    "请先创建 SSH 密钥，或选择已有密钥。", "請先建立或選擇 SSH 金鑰。",
+                    "SSH 鍵を作成または選択します。", "SSH 키를 만들거나 선택하세요.")
+                ).foregroundStyle(.secondary)
+              }
+            }
+            Text("~/" + ManagerBuild.mainDirectory + "/" + agent.socket)
+              .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+            if let state = states[agent] {
+              HStack {
+                switch state {
+                case .off:
+                  Button(tr("Enable", "启用", "啟用", "有効にする", "활성화")) {
+                    change(agent, enable: true)
+                  }.disabled(agent == .ssh && !selectedExists)
+                case .approval:
+                  Button(tr("Open Login Items", "打开登录项设置", "打開登入項目設定", "ログイン項目", "로그인 항목")) {
+                    SMAppService.openSystemSettingsLoginItems()
+                  }
+                case .occupied:
+                  Text(
+                    tr(
+                      "Stop the other agent first.", "请先停止占用该路径的其他代理。", "請先停止其他代理。",
+                      "他のエージェントを停止してください。", "다른 에이전트를 중지하세요."))
+                case .running, .starting: EmptyView()
+                }
+                if state == .starting || state == .running || state == .approval {
+                  Button(tr("Disable", "停用", "停用", "無効にする", "비활성화")) {
+                    change(agent, enable: false)
+                  }
+                }
+              }
+            }
+          }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
+        }
+      }
+      HStack {
+        Button(
+          copied
+            ? tr("Copied", "已复制", "已複製", "コピー済み", "복사됨")
+            : tr("Copy terminal setup", "复制终端配置", "複製終端設定", "端末設定をコピー", "터미널 설정 복사")
+        ) {
+          store.copy(Self.setup(for: Backend.tool.deletingLastPathComponent()))
+          copied = true
+        }
+        Button(tr("Refresh", "刷新", "重新整理", "更新", "새로 고침")) { refresh() }
+        if busy { ProgressView().controlSize(.small) }
+        Spacer()
+        Button(tr("Done", "完成", "完成", "完了", "완료")) { dismiss() }.keyboardShortcut(.cancelAction)
+      }
+    }
+    .padding(24).frame(width: 540).disabled(busy).interactiveDismissDisabled(busy)
+    .onAppear { refresh() }
+    .onChange(of: phase) { if phase == .active { refresh() } }
+    .alert(
+      "SecureKeyAgent",
+      isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })
+    ) {
+      Button("OK") { problem = nil }
+    } message: {
+      Text(problem ?? "")
+    }
+  }
+
+  static func setup(for folder: URL) -> String {
+    let escaped = folder.path.replacingOccurrences(of: "'", with: "'\\''")
+    return """
+      export PATH='\(escaped)':"$PATH"
+      export SSH_AUTH_SOCK="$HOME/\(ManagerBuild.mainDirectory)/agent.sock"
+      export GNUPGHOME="$HOME/\(ManagerBuild.mainDirectory)/gpg"
+      """
+  }
+
+  private func refresh() {
+    guard !busy else { return }
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        for agent in BackgroundAgent.allCases { states[agent] = try await controller.state(agent) }
+        let saved = try await controller.selection()
+        if states[.ssh] == .off && saved == "imported" && !hasImported, let first = choices.first {
+          source = first.id
+        } else {
+          source = saved
+        }
+      } catch { problem = error.localizedDescription }
+    }
+  }
+
+  private func change(_ agent: BackgroundAgent, enable: Bool) {
+    guard !busy else { return }
+    busy = true
+    Task {
+      do {
+        if enable {
+          try await controller.enable(agent, source: source)
+        } else {
+          try await controller.disable(agent)
+        }
+      } catch { problem = error.localizedDescription }
+      busy = false
+      refresh()
+    }
+  }
+}

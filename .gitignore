@@ -32,3 +32,6 @@ vault/
 id_*
 .env
 .env.*
+
+# Personal library backups
+*.skalibrary

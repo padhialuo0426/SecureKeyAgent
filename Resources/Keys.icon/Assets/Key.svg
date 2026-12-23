@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="ceramic" x1="0" y1="0" x2="0.8" y2="1">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="0.6" stop-color="#F7F4EA"/>
+      <stop offset="1" stop-color="#E6DECD"/>
+    </linearGradient>
+  </defs>
+  <path transform="translate(472 508) scale(1.035) rotate(45) translate(-512 -512)"
+    fill="url(#ceramic)" fill-rule="evenodd" d="
+    M 443 482 A 212 212 0 1 1 581 482
+    Q 568 487 568 504 V 573 Q 568 590 585 590
+    H 660 Q 684 590 684 614 V 664 Q 684 689 659 689
+    H 584 Q 568 689 568 705 V 744 Q 568 760 584 760
+    H 684 Q 709 760 709 785 V 838 Q 709 864 683 864
+    H 492 Q 456 864 456 828 V 504 Q 456 487 443 482 Z
+    M 512 157 A 95 95 0 1 0 512 347 A 95 95 0 1 0 512 157 Z"/>
+</svg>
