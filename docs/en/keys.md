@@ -1,59 +1,62 @@
-# Choose and use a key
+# Key types and daily operations
 
 [Home](../../README.md) · **English** · [简体中文](../zh-CN/keys.md)
 
-Use the sidebar to filter the library. Search by name, algorithm or fingerprint. Select an entry to copy its fingerprint or export public material to a new file.
+Use the sidebar to filter by key type, or use the toolbar search field to find a key by name, algorithm, or fingerprint. Selecting a key shows its details on the right, where you can copy its fingerprint, adjust its access policy, or export its public material. Click the empty area below the list or press `Esc` at any time to clear the selection.
 
-| Provider | Purpose | Protection |
+| Key type | Typical use | How it's stored |
 | --- | --- | --- |
-| OpenSSH | Login and Git signing | Encrypted OpenSSH files or sealed Keychain records. FIDO options require a compatible external authenticator and provider. |
-| GnuPG | OpenPGP certification, signing, authentication and encryption | Software keys in a dedicated keyring with a device-bound unlock secret. |
-| Secure Enclave | File signatures, key agreement and encapsulation | A device-bound handle and public bytes are stored locally. The private key stays in hardware. |
+| **OpenSSH** | Server login and Git commit signing | Encrypted OpenSSH files or sealed Keychain entries. FIDO keys require a compatible external security key and provider. |
+| **GnuPG** | OpenPGP certification, signing, authentication, and encryption | Software keys in a dedicated keyring whose unlock secret is bound to this Mac. |
+| **Secure Enclave** | File signing, key agreement, and encapsulation | Only a device-bound handle and public key live on disk; the private key never leaves hardware. |
 
-## Add an OpenPGP encryption subkey
+## Adding an OpenPGP encryption subkey
 
-Choose **New Key → GnuPG**. Enter the public identity you want others to see. Select certification and signing, choose an algorithm and review the expiry. The default expiry is one year.
+1. Click **New Key (`⌘N`) → GnuPG**, enter the user ID (name and email) you want recipients to see, select **Certification + Signing**, pick an algorithm, and check the expiration date (one year by default).
+2. Select the newly created primary key and click **Add Subkey…**, choose **Encryption** and an algorithm your recipients support, then generate it.
+3. The details pane displays each subkey's parent fingerprint and expiration date. Verify the full fingerprint of every key before sharing. (Exporting a subkey always exports the full public certificate together with its subkeys.)
 
-Select the primary key and choose **Add Subkey → Encryption**. Select an algorithm supported by the recipients and generate the subkey. The details pane shows its parent and expiry. Check the complete fingerprint of each key. Exporting a subkey exports the public certificate and its subkeys.
+> [!NOTE]
+> Hybrid OpenPGP encryption combines ML-KEM with an elliptic curve and does not change how signing works. Confirm that your recipients' GnuPG versions support hybrid formats before relying on them, and consider encrypting critical archives to an independent recovery key as well.
 
-Hybrid encryption combines ML-KEM with an elliptic curve. It does not change the signing algorithm. Confirm compatibility before using optional OpenPGP formats. Keep an independent decryption recipient for important files.
+## Signing and verifying files
 
-## Sign and verify a file
+Secure Enclave signing keys support **ML-DSA-65**, **ML-DSA-87**, and **P-256**:
 
-Create a Secure Enclave signing key using ML-DSA-65, ML-DSA-87 or P-256. Choose **Sign File**, select the original file, then choose a new location for the detached signature. To verify, select the same key and choose **Verify**, then select the original file and signature.
+- **Sign:** Select the key, click **Sign File…**, pick the input file, and choose a new location for the detached signature.
+- **Verify:** Select the same key, click **Verify…**, then choose the original file followed by its signature file.
 
-P-256 agreement and ML-KEM keys provide **Check Key Pair** instead of file signing. Native file signatures use their own format. They cannot be used as SSH identities or OpenPGP certificates.
+P-256 key agreement and ML-KEM keys offer **Check Key Pair** instead of file signing. Keep in mind that Secure Enclave file signatures use their own native format — they aren't interchangeable with SSH identities or OpenPGP certificates.
 
-## Manage entries
+## Managing your library
 
-Drag the divider between the list and details to adjust their width. Right-click a row to copy the fingerprint, export public material or perform a key-specific operation. The version button opens **About**, with links to GitHub, the full Apache 2.0 license and third-party notices.
-
-- **Import SSH Key**. Stop SSH and select the import button in the toolbar. Select an owner-only OpenSSH file and confirm its name. The source stays in place.
-- **Encrypted backup**. Choose [Backup and Restore](backup.md), then select the scope and restore destination.
-- **Plaintext export** is limited to supported software SSH keys. Type `EXPORT PLAINTEXT` and approve separately. Anyone with this file can use the key without your Mac.
-- **Delete Key**. Stop SSH before removing an active identity. Review the fingerprint, enter its last eight characters and authenticate. Deleting a primary key also removes the listed subkeys. Deleting one subkey keeps the primary. Removing a local copy does not revoke a remote public key and may permanently prevent decryption.
+- **Layout & shortcuts:** Drag the vertical divider between the key list and details pane to resize it — SecureKeyAgent remembers your column widths across relaunches. Right-click any key for quick actions, or click the version button at the bottom of the sidebar to open **About** (links to GitHub, the full Apache 2.0 license, and third-party notices).
+- **Import an SSH key:** Turn off the SSH background service first, click the import button in the toolbar, choose an owner-only (`0600`) OpenSSH private key file, and confirm its name. Your original file is left untouched.
+- **Encrypted backup:** Use **Backup and Restore** in the toolbar to back up a single software key or your entire library. See [Backup and Restore](backup.md).
+- **Export plaintext private key:** Available only for supported software SSH keys. You'll need to type `EXPORT PLAINTEXT` and complete a separate macOS approval. Anyone who gets that file can use the key with no password and no approval from your Mac.
+- **Delete a key:** If you're deleting an active SSH identity, stop the SSH service first. Review the fingerprint, type its last 8 characters, and authenticate. Deleting an OpenPGP primary key also removes all of its listed subkeys; deleting a single subkey leaves the primary intact. Remember that local deletion never revokes a public key on remote servers and can permanently lock you out of encrypted data.
 
 ## OpenPGP revocation and renewal
 
-Choose **Manage Certificate** in the inspector or right-click a key. Review the full fingerprint and parent relationship. Revocation and expiry changes require an available primary private key and macOS approval. L3 blocks these actions.
+Open **Manage Certificate** in the details pane (or right-click an OpenPGP key) and double-check the full fingerprint and parent relationship. All certificate updates require an available primary private key and macOS approval, and are disabled if the key is blocked (`L3`).
 
-- **Change Expiration** sets a period starting today or removes the expiry for the selected entry. Check the primary and subkey dates separately because the primary expiry affects the certificate.
-- **Export Revocation Certificate** is available on a primary key when its original revocation certificate exists. Type `EXPORT`, a space and the final eight fingerprint characters, choose a new file and authenticate. The app verifies the certificate against an isolated copy of the public key. The active library stays unchanged. Anyone holding this file can revoke the whole certificate. Store it offline and keep it separate from the public key.
-- **Revoke Subkey** lets you choose a public reason. Type `REVOKE`, a space and the last eight fingerprint characters and authenticate. The primary and sibling subkeys remain intact.
-- **Revoke Certificate** invalidates the primary and all its subkeys. Check every affected fingerprint before confirming.
+- **Change Expiration:** Sets a new expiration period starting from today (or removes expiration) for the selected key only. Check both primary and subkey dates, since an expired primary key affects the whole certificate.
+- **Export Revocation Certificate:** Available on primary keys that still have their original revocation certificate. Type `EXPORT <last 8 characters>`, pick a new file, and authenticate. SecureKeyAgent validates the certificate against an isolated copy of your public key without altering your library. Because anyone holding this file can revoke your entire certificate, store it offline and never share it alongside your public key.
+- **Revoke Subkey:** Pick a public revocation reason, type `REVOKE <last 8 characters>`, and authenticate. Your primary key and sibling subkeys keep working.
+- **Revoke Certificate:** Permanently invalidates the primary key and every subkey beneath it. Review every affected fingerprint listed in the sheet before confirming.
 
-**Revocation is permanent.** Temporary GPG approvals end. The private files remain available to decrypt historical ciphertext. Export and distribute the updated public certificate wherever you previously shared it, including after renewal. The app never uploads automatically. Deleting a local copy does not revoke a certificate, and restoring a backup cannot undo a published revocation. See [GnuPG key management](https://www.gnupg.org/documentation/manuals/gnupg/OpenPGP-Key-Management.html).
+> [!WARNING]
+> **Revocation is irreversible.** Temporary GPG approvals end immediately, while local private key material stays on disk so you can still decrypt historical messages. After either revoking or renewing a certificate, export the updated public certificate and redistribute it wherever you shared the old one — SecureKeyAgent never uploads keys automatically. Deleting a local key does not revoke it, and restoring an old backup will not undo a published revocation. See the [GnuPG Key Management manual](https://www.gnupg.org/documentation/manuals/gnupg/OpenPGP-Key-Management.html) for details.
 
 ## SSH revocation lists
 
-Choose **Export SSH Revocation List…** in the inspector or context menu. Check the fingerprint and save a new `.krl` file. It contains only the selected public key. Ask the administrator to merge it with existing revocations and deploy it to the target systems. Export leaves local policy, active connections and server authorizations untouched. See [OpenSSH key revocation lists](https://man.openbsd.org/ssh-keygen.1#KEY_REVOCATION_LISTS).
+To generate an OpenSSH Key Revocation List (`.krl`), click **Export SSH Revocation List…** from the inspector or context menu, verify the fingerprint, and save a new `.krl` file. The file contains only the selected public key so an administrator can merge it into their existing revocation list and deploy it to target hosts. Exporting a KRL does not change local policies, drop active connections, or edit remote `authorized_keys` files. See [OpenSSH `ssh-keygen(1)`](https://man.openbsd.org/ssh-keygen.1#KEY_REVOCATION_LISTS).
 
 ## Rotate a key
 
-Choose **Rotate Key…** on the original key or its context menu. Select a compatible replacement or create one. The wizard checks fingerprints, purpose, status and expiration. OpenPGP replacement subkeys must share the original primary. Before replacing a primary, add any missing subkey roles to its successor.
+When it's time to replace an older key, select it and choose **Rotate Key…** (from the details pane or right-click menu):
 
-**Check locally** tests SSH signing, OpenPGP signing and verification or encryption and decryption, and Secure Enclave key pairs. OpenPGP certification-only and authentication-only keys may receive a metadata check only. The wizard labels that result.
-
-Export and deploy the new public key, then test a fresh connection or operation. The wizard does not read `known_hosts` or scan remote servers. Host keys cannot confirm which client key a server accepts. Creating a new SSH key does not switch the service to it.
-
-After testing all uses, type `RETIRE`, a space and the last eight characters of the original fingerprint, then approve local L3 for the old SSH or Secure Enclave key. Remove the old public key on remote systems separately. OpenPGP uses a separate revocation review. Closing the wizard keeps generated keys.
+1. **Choose or create a replacement.** Pick an existing compatible key or create a fresh one right from the wizard. SecureKeyAgent checks fingerprints, roles, status, and expiration automatically. Replacement OpenPGP subkeys must belong to the same primary key; when rotating a primary certificate, make sure the replacement already has all needed subkey roles.
+2. **Test locally.** Click **Check locally** to run a real signing/verification or encryption/decryption check (or a key-pair check for Secure Enclave keys). For certification-only or authentication-only OpenPGP keys, the wizard performs a metadata check and labels it clearly.
+3. **Deploy and verify remotely.** Export the new public key, add it everywhere you use the old one, and test a brand-new connection or operation. Note that the wizard doesn't read `~/.ssh/known_hosts` or probe remote servers (host keys can't prove which client key a server accepts), and creating a new SSH key doesn't switch the running SSH service automatically.
+4. **Retire the old key.** Once everything works with the new key, type `RETIRE <last 8 characters>` and approve setting the old SSH or Secure Enclave key to **L3 (Blocked)** locally. Remove the old public key from remote servers separately. For OpenPGP keys, the wizard hands off to the dedicated revocation flow. Closing the wizard at any point keeps any keys you generated.

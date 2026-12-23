@@ -1,13 +1,18 @@
-# Create your first SSH key
+# Getting started: your first SSH key
 
 [Home](../../README.md) · **English** · [简体中文](../zh-CN/start.md)
 
-This walkthrough creates a persistent key on this Mac. If you have a same-Mac backup to restore, [restore it first](backup.md).
+This short walkthrough creates a named SSH key on your Mac, verifies it locally, and hooks it up to your terminal.
 
-1. In **OpenSSH**, choose **New Key** (⌘N). Choose OpenSSH and enter a name such as `work-laptop`. Use 1–48 lowercase letters, digits, underscores or hyphens. The first character cannot be a hyphen.
-2. Select **Ed25519** if the destination supports it. Choose **Generate**. Review both system prompts used to protect the new file.
-3. The new entry is selected. Choose **Check Key Pair** and confirm the name in the prompt. If creation succeeds but the list cannot reload, refresh (⌘R) before trying again.
-4. Choose **Export Public Key** and select a new file. Register that public key with your service. Compare the fingerprint in the details pane with the one shown by the service.
-5. Open **Background Services**, choose the named key under **Identities** and enable SSH. Wait for **Running**. [Connect the client](services.md) and test a second login before closing your existing session.
+> [!TIP]
+> Already have a same-Mac backup to restore? [Restore it first](backup.md) while your library is still empty — restore never merges into an existing library.
 
-A named key requires approval for every private operation by default. [Access levels](access.md) explains how this differs from a session grant.
+## Step by step
+
+1. **Create a key.** Select **OpenSSH** in the sidebar and press `⌘N` (or click **+** in the toolbar). Pick **OpenSSH** and give the key a clear name like `work-laptop` (1–48 lowercase letters, digits, underscores, or hyphens; it cannot start with a hyphen).
+2. **Pick an algorithm and generate.** Choose **Ed25519** if the servers or Git hosts you use support it, then click **Generate**. macOS will prompt you twice while creating the device-bound protection for the new key — review each prompt before approving.
+3. **Run a quick self-check.** With the new key selected, click **Check Key Pair** and verify the key name in the approval prompt. If generation succeeded but the key list didn't refresh cleanly, press `⌘R` before trying again so you don't create duplicates.
+4. **Register the public key.** Click **Export Public Key…**, save it to a new file, and add that public key to GitHub or your server. Compare the fingerprint shown on the remote service with the one in SecureKeyAgent's details pane.
+5. **Turn on the SSH agent.** Open **Background Services** in the sidebar, pick your new key under **Identities**, and enable **SSH**. Once it shows **Running**, follow [Connect a client](services.md#connect-a-client) and test a fresh login in a new terminal before closing any existing session.
+
+By default, named SSH keys use **L2 (Ask every time)** so macOS confirms every private operation. If you'd like a short terminal session window instead, read [Understand access levels](access.md).

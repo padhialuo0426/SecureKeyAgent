@@ -1,40 +1,64 @@
-<p align="center"><img src="docs/assets/icon.png" width="112" alt="SecureKeyAgent"></p>
+<p align="center">
+  <img src="docs/assets/icon.png" width="112" alt="SecureKeyAgent">
+</p>
 
-# SecureKeyAgent
+<h1 align="center">SecureKeyAgent</h1>
 
-**English** · [简体中文](README.zh-CN.md)
+<p align="center">
+  A native macOS app for managing SSH, OpenPGP, and Secure Enclave keys in one place.
+</p>
 
-SecureKeyAgent is a Mac app for managing SSH, OpenPGP and Secure Enclave keys. Choose which keys your apps can use, review their fingerprints and approve private operations through macOS.
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-**Version 1.3.2** · Apple silicon · macOS 27 or later for this disk image
+---
 
-[Download the latest published release](https://github.com/padhialuo0426/SecureKeyAgent/releases/latest). From 1.1.0 or a 1.2.0 build without a trusted signer, install the first release with an enrolled public key manually. Subsequent versions can [check for updates](docs/en/services.md#software-updates) from the app menu or About window.
+SecureKeyAgent brings your SSH identities, OpenPGP certificates, and Secure Enclave keys into a single macOS app. Instead of juggling raw private key files and background daemons by hand, you can inspect fingerprints, decide which keys are exposed to your terminal or apps, and approve sensitive operations natively through Touch ID, Apple Watch, or your Mac password.
 
-**Keep the original library before upgrading.** Version 1.3.0 reads only Argon2id v1 backups. Earlier experimental archives cannot be restored directly. See [Backup and Restore](docs/en/backup.md).
+**Latest release:** `v1.3.2` · Apple silicon · Requires macOS 27 or later for the distributed DMG
 
-## Install and open
+## What it does
 
-1. Open `SecureKeyAgent-1.3.2-macOS-arm64.dmg` and drag **SecureKeyAgent** to **Applications**. Eject the image.
-2. Launch the app and choose **Open Library**. Review any Keychain request from the bundled helper.
-3. Choose **New Key** (⌘N) or restore a [backup from this Mac](docs/en/backup.md) before creating a key. Open **Background Services** to enable SSH or GPG.
+- **Unified key library** — Manage OpenSSH, GnuPG (OpenPGP), and Apple Secure Enclave keys side by side, including hybrid post-quantum algorithms where supported.
+- **Native macOS approval** — Control access per key with four levels (`L0` unattended, `L1` terminal session, `L2` ask every time, `L3` blocked), backed by macOS authentication.
+- **On-demand background services** — Run the bundled SSH agent and GnuPG agent as macOS Login Items only when you need them.
+- **Full key lifecycle** — Handle key rotation, OpenPGP expiration and revocation, SSH Key Revocation Lists (`.krl`), encrypted Argon2id backups (`.skalibrary`), and local activity logs.
 
-The app includes GnuPG. macOS supplies OpenSSH. The local build uses ad hoc signing and has no Apple notarization ticket. If macOS blocks it, verify its source before proceeding.
+## Installation
 
-## What would you like to do?
+Download the latest disk image from [GitHub Releases](https://github.com/padhialuo0426/SecureKeyAgent/releases/latest):
 
-| Goal | Guide |
+1. Open `SecureKeyAgent-1.3.2-macOS-arm64.dmg` and drag **SecureKeyAgent** into **Applications**, then eject the disk image.
+2. Launch the app and click **Open Library**. If macOS asks for Keychain access, double-check that the request comes from the bundled helper before allowing it.
+3. Click **New Key** (`⌘N`) to create your first identity — or, if you already have a backup from this Mac, [restore it first](docs/en/backup.md) while the library is still empty.
+4. Open **Background Services** in the sidebar to turn on SSH or GPG whenever you're ready.
+
+> [!NOTE]
+> SecureKeyAgent bundles its own copy of GnuPG and uses the OpenSSH tools built into macOS. Because the published DMG is currently ad hoc signed and not notarized by Apple, macOS Gatekeeper may block it on first launch — verify the release source and checksum before opening it.
+
+> [!IMPORTANT]
+> **Upgrading from an older build?**
+> - If you're coming from `1.1.0` or an early `1.2.0` build without the production update key, install a current release manually once. After that, you can update from inside the app via **Check for Updates…** (see [Software updates](docs/en/services.md#software-updates)).
+> - Starting with `1.3.0`, SecureKeyAgent only reads **Argon2id v1** (`.skalibrary`) backups. Older experimental archives cannot be restored directly, so keep your existing library intact until you've verified a fresh backup.
+
+## Documentation
+
+| What you want to do | Guide |
 | --- | --- |
-| Create an SSH identity and check the public key | [First key](docs/en/start.md) |
-| Add an OpenPGP encryption subkey or sign a file | [Key types and operations](docs/en/keys.md) |
-| Revoke or renew a certificate or export an SSH KRL | [Key management](docs/en/keys.md#openpgp-revocation-and-renewal) |
-| Connect clients, restart a service or resolve a warning | [Background services](docs/en/services.md) |
-| Decide when macOS asks for approval | [Access levels](docs/en/access.md) |
-| Replace a key and test the new identity | [Rotate a key](docs/en/keys.md#rotate-a-key) |
-| Review signing, decryption and policy changes | [Activity log](docs/en/access.md#activity-log) |
-| Reinstall or transfer software keys to another Mac | [Backup and recovery](docs/en/backup.md) |
+| Create your first SSH key and test a login | [Getting started](docs/en/start.md) |
+| Work with OpenSSH, OpenPGP subkeys, and Secure Enclave file signing | [Key types & daily operations](docs/en/keys.md) |
+| Renew or revoke OpenPGP certificates, or export an SSH KRL | [Revocation & renewal](docs/en/keys.md#openpgp-revocation-and-renewal) |
+| Replace an aging key without locking yourself out | [Rotating a key](docs/en/keys.md#rotate-a-key) |
+| Enable SSH/GPG agents, connect terminals, or troubleshoot warnings | [Background services & updates](docs/en/services.md) |
+| Understand `L0`–`L3` policies, session timeouts, and active grants | [Access levels & activity log](docs/en/access.md) |
+| Back up your library or move software keys to another Mac | [Backup & restore](docs/en/backup.md) |
 
-**A public key cannot restore a private key.** Before relying on a new identity, read the [security and recovery limits](SECURITY.md). Keep an independent way to sign in or decrypt important data.
+> [!WARNING]
+> **A public key can never recover a lost private key.** Before relying on SecureKeyAgent for critical servers or encrypted data, read [Security and recovery](SECURITY.md) and make sure you always have an independent way to sign in or decrypt important files.
 
-[GitHub Releases](https://github.com/padhialuo0426/SecureKeyAgent/releases) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
+## Community & license
 
-SecureKeyAgent uses Apache 2.0. The bundled GnuPG components retain their own licenses. The disk image includes matching sources and notices in **Sources**.
+- [GitHub Releases](https://github.com/padhialuo0426/SecureKeyAgent/releases) · [Security & recovery](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
+
+SecureKeyAgent itself is licensed under the **Apache License 2.0**. Bundled GnuPG components remain under their respective licenses, with matching upstream sources and notices included in the **Sources** folder inside each DMG.
