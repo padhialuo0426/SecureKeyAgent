@@ -28,7 +28,7 @@ struct KeyContextMenu: View {
         .disabled(!key.canExportPlaintext)
     }
     if key.provider == .ssh {
-      Button(Library.krlTitle, systemImage: "doc.badge.minus") { store.exportKRL(key) }
+      Button(Library.krlTitle, systemImage: "key.slash") { store.exportKRL(key) }
     }
     if key.provider == .gpg && !key.isRevoked {
       Divider()

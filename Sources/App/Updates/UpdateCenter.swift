@@ -45,7 +45,13 @@ final class UpdateCenter {
   var automaticInstall: Bool {
     didSet {
       defaults.set(automaticInstall, forKey: "automaticUpdateInstall")
-      if !automaticInstall { countdown = nil }
+      if !automaticInstall {
+        countdown = nil
+      } else if countdown == nil, automatic, available != nil, !busy, !checking,
+        failures.isEmpty, !needsApproval, recoveryCopy == nil
+      {
+        countdown = 60
+      }
     }
   }
   var countdown: Int?

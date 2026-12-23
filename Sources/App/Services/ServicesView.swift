@@ -167,7 +167,7 @@ struct ServicesView: View {
         Button(tr("Done", "完成", "完成", "完了", "완료")) { dismiss() }.keyboardShortcut(.cancelAction)
       }
     }
-    .buttonStyle(.bordered).controlSize(.large)
+    .buttonStyle(.bordered)
     .padding(24).frame(width: 540).disabled(busy).interactiveDismissDisabled(busy)
     .onAppear { refresh() }
     .onChange(of: phase) { if phase == .active { refresh() } }
@@ -223,7 +223,12 @@ struct ServicesView: View {
       guard only != .gpg else { return }
       do {
         let saved = try await controller.selection()
-        if states[.ssh] == .off && saved == "imported" && !hasImported, let first = choices.first {
+        let validTags = Set(["imported"] + choices.map(\.id))
+        if !validTags.contains(saved) {
+          source = hasImported ? "imported" : (choices.first?.id ?? "imported")
+        } else if states[.ssh] == .off && saved == "imported" && !hasImported,
+          let first = choices.first
+        {
           source = first.id
         } else {
           source = saved

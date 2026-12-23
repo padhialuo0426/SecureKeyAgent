@@ -30,6 +30,25 @@ struct Generator: View {
           && usage.split(separator: ",").allSatisfy { a.roles.contains(String($0)) }
     }
   }
+  private var usageOptions: [String] {
+    var options =
+      draft.parent == nil
+      ? ["cert,sign", "cert", "cert,auth", "cert,encr"] : ["encr", "sign", "auth"]
+    if !options.contains(usage) { options.insert(usage, at: 0) }
+    return options
+  }
+  private func syncAlgorithmSelection() {
+    if !algorithms.contains(where: { $0.id == choice }) {
+      choice = algorithms.first?.id ?? ""
+    }
+    if let current = algorithms.first(where: { $0.id == choice }),
+      !current.sizes.isEmpty, !current.sizes.contains(size)
+    {
+      size = current.sizes.first ?? 0
+    } else if spec?.sizes.isEmpty == true {
+      size = 0
+    }
+  }
   var spec: Algorithm? { algorithms.first { $0.id == choice } ?? algorithms.first }
   var bits: Int { spec?.sizes.contains(size) == true ? size : spec?.sizes.first ?? 0 }
   var valid: Bool {
@@ -98,6 +117,7 @@ struct Generator: View {
             name = ""
             choice = ""
             size = 0
+            syncAlgorithmSelection()
           }
       }
       Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 14) {
@@ -119,11 +139,7 @@ struct Generator: View {
           GridRow {
             Text(tr("Purpose", "用途", "用途", "用途", "용도"))
             Picker(tr("Purpose", "用途", "用途", "用途", "용도"), selection: $usage) {
-              ForEach(
-                draft.parent == nil
-                  ? ["cert,sign", "cert", "cert,auth", "cert,encr"] : ["encr", "sign", "auth"],
-                id: \.self
-              ) { use in
+              ForEach(usageOptions, id: \.self) { use in
                 Text(
                   use.split(separator: ",").map { roleName(String($0)) }.joined(separator: " + ")
                 ).tag(use)
@@ -131,31 +147,22 @@ struct Generator: View {
             }.labelsHidden().disabled(draft.rotating != nil).onChange(of: usage) {
               choice = ""
               size = 0
+              syncAlgorithmSelection()
             }
           }
         }
         GridRow {
           Text(tr("Algorithm", "算法", "演算法", "アルゴリズム", "알고리즘"))
-          Picker(
-            tr("Algorithm", "算法", "演算法", "アルゴリズム", "알고리즘"),
-            selection: Binding(
-              get: { spec?.id ?? "" },
-              set: {
-                choice = $0
-                size = 0
-              })
-          ) {
+          Picker(tr("Algorithm", "算法", "演算法", "アルゴリズム", "알고리즘"), selection: $choice) {
             if algorithms.isEmpty { Text("—").tag("") }
             ForEach(algorithms) { a in Text(a.title + (a.legacy ? " ⚠︎" : "")).tag(a.id) }
           }.labelsHidden()
+            .onChange(of: choice) { syncAlgorithmSelection() }
         }
         if let spec, !spec.sizes.isEmpty {
           GridRow {
             Text(tr("Bits", "位数", "位元", "ビット数", "비트"))
-            Picker(
-              tr("Bits", "位数", "位元", "ビット数", "비트"),
-              selection: Binding(get: { bits }, set: { size = $0 })
-            ) {
+            Picker(tr("Bits", "位数", "位元", "ビット数", "비트"), selection: $size) {
               ForEach(spec.sizes, id: \.self) { n in Text(String(n)).tag(n) }
             }.pickerStyle(.segmented).labelsHidden()
           }
@@ -200,5 +207,6 @@ struct Generator: View {
           .disabled(!valid || spec == nil)
       }
     }.padding(26).frame(width: 500)
+      .onAppear { syncAlgorithmSelection() }
   }
 }

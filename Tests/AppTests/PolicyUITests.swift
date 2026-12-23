@@ -38,6 +38,15 @@ private func demo(_ group: String, _ identity: String, parent: String? = nil) ->
   #expect(!hardware.supportsSession)
   #expect(
     KeyAction(.persistent, key: hardware, keys: [hardware]).arguments("AUTO PERSISTENT") != nil)
+  #expect(KeyAction(.temporary, key: hardware, keys: [hardware]).severity == .caution)
+  #expect(KeyAction(.persistent, key: hardware, keys: [hardware]).severity == .caution)
+  let ssh = demo("named", "fingerprint42")
+  #expect(KeyAction(.temporary, key: ssh, keys: [ssh]).severity == .caution)
+  #expect(KeyAction(.persistent, key: ssh, keys: [ssh]).severity == .danger)
+  #expect(KeyAction(.delete, key: ssh, keys: [ssh]).severity == .danger)
+  #expect(
+    KeyAction(.temporary, key: ssh, keys: [ssh]).confirmTitle
+      != KeyAction(.persistent, key: ssh, keys: [ssh]).confirmTitle)
 }
 
 @Test func deletionShowsOnlyAffectedSubkeys() {

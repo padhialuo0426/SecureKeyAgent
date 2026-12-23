@@ -45,27 +45,30 @@ struct LibraryAccess: View {
 
 struct AccessMenu: View {
   let store: Library
-  let inventory: Inventory
+  let inventory: Inventory?
 
   var body: some View {
     Menu {
       Button(OverviewTab.access.title, systemImage: "lock.shield") { store.overview = .access }
       Button(OverviewTab.expiry.title, systemImage: "calendar") { store.overview = .expiry }
-      Divider()
-      Menu(
-        tr("Default", "默认策略", "預設政策", "既定", "기본 정책") + " · " + policyName(inventory.defaultLevel)
-      ) {
-        ForEach(["session", "always", "deny"], id: \.self) { level in
-          Button(policyName(level)) { store.perform(["policy", "default", level]) }
-            .disabled(level == inventory.defaultLevel)
+      if let inventory {
+        Divider()
+        Menu(
+          tr("Default", "默认策略", "預設政策", "既定", "기본 정책") + " · "
+            + policyName(inventory.defaultLevel)
+        ) {
+          ForEach(["session", "always", "deny"], id: \.self) { level in
+            Button(policyName(level)) { store.perform(["policy", "default", level]) }
+              .disabled(level == inventory.defaultLevel)
+          }
         }
-      }
-      ForEach(["ssh", "gpg"], id: \.self) { group in
-        let minutes = group == "ssh" ? inventory.sshMinutes : inventory.gpgMinutes
-        Menu(group.uppercased() + " · L1 · " + String(minutes) + " min") {
-          ForEach([1, 2, 5, 10, 30], id: \.self) { value in
-            Button(String(value) + " min") { store.perform([group, "timeout", String(value)]) }
-              .disabled(minutes == value)
+        ForEach(["ssh", "gpg"], id: \.self) { group in
+          let minutes = group == "ssh" ? inventory.sshMinutes : inventory.gpgMinutes
+          Menu(group.uppercased() + " · L1 · " + String(minutes) + " min") {
+            ForEach([1, 2, 5, 10, 30], id: \.self) { value in
+              Button(String(value) + " min") { store.perform([group, "timeout", String(value)]) }
+                .disabled(minutes == value)
+            }
           }
         }
       }
@@ -91,5 +94,6 @@ struct AccessMenu: View {
     } label: {
       Label(tr("Access", "访问策略", "存取政策", "アクセス", "접근 정책"), systemImage: "lock.shield")
     }
+    .help(tr("Access", "访问策略", "存取政策", "アクセス", "접근 정책"))
   }
 }

@@ -6,7 +6,7 @@
 
 SecureKeyAgent 是一款 macOS 密钥管理应用。你可以在一个窗口里管理 SSH、OpenPGP 和安全隔区密钥，核对指纹，选择哪些密钥可以使用，以及何时需要系统认证。
 
-**版本 1.3.1** · Apple 芯片 · 本次磁盘映像需要 macOS 27 或更高版本
+**版本 1.3.2** · Apple 芯片 · 本次磁盘映像需要 macOS 27 或更高版本
 
 [下载已发布的正式版](https://github.com/padhialuo0426/SecureKeyAgent/releases/latest) · 从 1.1.0 或未配置更新公钥的 1.2.0 升级时，需先手动安装含正式更新公钥的版本。之后可在应用菜单或“关于”窗口点[检查更新](docs/zh-CN/services.md#软件更新)。
 
@@ -14,7 +14,7 @@ SecureKeyAgent 是一款 macOS 密钥管理应用。你可以在一个窗口里�
 
 ## 安装与首次启动
 
-1. 打开 `SecureKeyAgent-1.3.1-macOS-arm64.dmg`，将 **SecureKeyAgent** 拖入“应用程序”，然后推出磁盘映像。
+1. 打开 `SecureKeyAgent-1.3.2-macOS-arm64.dmg`，将 **SecureKeyAgent** 拖入“应用程序”，然后推出磁盘映像。
 2. 启动应用，点“打开密钥库”。如果 macOS 请求钥匙串访问权限，请核对应用内辅助程序和条目名称。
 3. 点“新建密钥”（⌘N）。如果要[恢复本机备份](docs/zh-CN/backup.md)，请先恢复，再创建密钥。需要 SSH 或 GPG 时，在“后台服务”里分别启用。
 

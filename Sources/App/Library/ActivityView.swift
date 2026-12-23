@@ -86,15 +86,18 @@ struct ActivityView: View {
         }.padding(.vertical, 5)
       }.listStyle(.inset)
         .overlay {
-          if loading {
+          if loading && events.isEmpty {
             ProgressView()
-          } else if let problem {
+          } else if let problem, events.isEmpty {
             Text(problem).foregroundStyle(Color.removalText)
           } else if rows.isEmpty {
             ContentUnavailableView(
               tr("No matching events", "暂无匹配记录", "暫無符合紀錄", "履歴なし", "기록 없음"), systemImage: "clock")
           }
         }
+      if let problem, !events.isEmpty {
+        Text(problem).font(.callout).foregroundStyle(Color.removalText)
+      }
       Text(
         tr(
           "Local history only · Up to 1 MiB. Names are matched from the current library.",
@@ -104,6 +107,7 @@ struct ActivityView: View {
       HStack {
         Button(tr("Refresh", "刷新", "重新整理", "更新", "새로 고침")) { Task { await load() } }.disabled(
           loading)
+        if loading && !events.isEmpty { ProgressView().controlSize(.small) }
         Spacer()
         Button(tr("Done", "完成", "完成", "完了", "완료")) { dismiss() }.keyboardShortcut(.cancelAction)
       }

@@ -246,7 +246,18 @@ struct Draft: Identifiable {
   var busy = false
   var busyMessage = ""
   var problem: String?
-  var notice = ""
+  var notice = "" {
+    didSet {
+      noticeTask?.cancel()
+      guard !notice.isEmpty else { return }
+      let expected = notice
+      noticeTask = Task {
+        try? await Task.sleep(for: .seconds(3))
+        if !Task.isCancelled && self.notice == expected { self.notice = "" }
+      }
+    }
+  }
+  @ObservationIgnored private var noticeTask: Task<Void, Never>?
   var keys: [KeyInfo] { inventory?.keys ?? [] }
   var visible: [KeyInfo] {
     keys.filter { k in
@@ -257,7 +268,10 @@ struct Draft: Identifiable {
           })
     }
   }
-  var current: KeyInfo? { visible.first { $0.id == selected } ?? visible.first }
+  var current: KeyInfo? {
+    guard let selected else { return nil }
+    return visible.first { $0.id == selected }
+  }
   var newKey: String { tr("New Key", "新建密钥", "新增金鑰", "新規鍵", "새 키") }
   func algorithms(_ provider: KeyModel.Provider) -> [Algorithm] {
     inventory?.algorithms[provider.rawValue] ?? []

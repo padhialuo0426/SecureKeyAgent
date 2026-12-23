@@ -62,35 +62,80 @@ enum OverviewTab: String, Identifiable {
   }
 }
 
-struct OverviewAlerts: View {
-  @Environment(\.colorScheme) private var scheme
-  @Environment(\.colorSchemeContrast) private var contrast
+struct LibraryStatusOverlay: View {
   let store: Library
+
   var body: some View {
     TimelineView(.periodic(from: .now, by: 60)) { timeline in
-      let count = store.keys.filter {
+      let expiryCount = store.keys.filter {
         $0.provider == .gpg && !$0.isRevoked
           && ExpiryStatus.status($0.expires, now: timeline.date).warning
       }.count
-      let unattended = store.keys.filter { $0.level == "auto" }.count
-      if count > 0 || unattended > 0 {
-        Divider()
-        HStack(spacing: 12) {
-          if unattended > 0 {
-            Button("L0 · " + String(unattended), systemImage: "lock.open.fill") {
-              store.overview = .access
+      let warnings = store.inventory?.warnings ?? []
+      let hasContent =
+        expiryCount > 0 || store.busy || !store.notice.isEmpty || !warnings.isEmpty
+      if hasContent {
+        GlassEffectContainer(spacing: 8) {
+          HStack(alignment: .center, spacing: 8) {
+            if expiryCount > 0 {
+              Button {
+                store.overview = .expiry
+              } label: {
+                Label(
+                  OverviewTab.expiry.title + " · " + String(expiryCount),
+                  systemImage: "calendar.badge.exclamationmark"
+                )
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+              }
+              .buttonStyle(.plain)
+              .glassEffect(.regular.interactive(), in: .capsule)
             }
-            .foregroundStyle(Color.unattended(scheme: scheme, contrast: contrast)).help(
-              OverviewTab.access.title)
+            if !warnings.isEmpty {
+              Button {
+                store.problem = warnings.joined(separator: "\n")
+              } label: {
+                Label(
+                  tr("Library warnings", "密钥库警告", "金鑰庫警告", "警告", "경고"),
+                  systemImage: "exclamationmark.triangle.fill"
+                )
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+              }
+              .buttonStyle(.plain)
+              .glassEffect(.regular.interactive(), in: .capsule)
+            }
+            if store.busy {
+              HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(
+                  store.busyMessage.isEmpty
+                    ? tr("Working…", "正在处理…", "處理中…", "処理中…", "처리 중…") : store.busyMessage
+                )
+              }
+              .font(.callout)
+              .foregroundStyle(.secondary)
+              .padding(.horizontal, 12)
+              .padding(.vertical, 6)
+              .glassEffect(.regular, in: .capsule)
+            } else if !store.notice.isEmpty {
+              Label(store.notice, systemImage: "checkmark.circle.fill")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.green)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .glassEffect(.regular, in: .capsule)
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
           }
-          if count > 0 {
-            Button(
-              OverviewTab.expiry.title + " · " + String(count),
-              systemImage: "calendar.badge.exclamationmark"
-            ) { store.overview = .expiry }
-          }
-          Spacer()
-        }.buttonStyle(.bordered).padding(.horizontal, 16).padding(.vertical, 7)
+        }
+        .padding(.trailing, 18)
+        .padding(.bottom, 16)
+        .animation(.easeInOut(duration: 0.18), value: store.notice)
       }
     }
   }
@@ -114,7 +159,7 @@ struct LibraryOverview: View {
         Text(OverviewTab.access.title).tag(OverviewTab.access)
         Text(OverviewTab.expiry.title).tag(OverviewTab.expiry)
       }.labelsHidden().pickerStyle(.segmented)
-      TimelineView(.periodic(from: .now, by: 1)) { clock in
+      TimelineView(.periodic(from: .now, by: tab == .access ? 15 : 60)) { clock in
         let keys =
           tab == .access
           ? Self.active(store.keys, at: clock.date)
@@ -151,9 +196,6 @@ struct LibraryOverview: View {
             }.padding(.vertical, 6)
           }.listStyle(.inset)
         }
-      }
-      if let problem = store.problem {
-        Text(problem).foregroundStyle(Color.removalText).lineLimit(3)
       }
       if store.inventory?.warnings.isEmpty == false {
         Text(
