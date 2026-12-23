@@ -17,11 +17,15 @@ struct GPGRequest {
     case exportKey = "EXPORT_KEY"
     case importKey = "IMPORT_KEY"
     case change = "PASSWD"
+    case delete = "DELETE_KEY"
     case sign = "PKSIGN"
     case decrypt = "PKDECRYPT"
     var reason: String {
       let text = PromptLanguage.current.text
       switch self {
+      case .delete:
+        return text(
+          "delete a GPG private key", "删除 GPG 私钥", "刪除 GPG 私鑰", "GPG 秘密鍵を削除", "GPG 개인 키 삭제")
       case .generate:
         return text("create a GPG key", "生成 GPG 密钥", "產生 GPG 金鑰", "GPG 鍵を作成", "GPG 키 생성")
       case .exportKey:

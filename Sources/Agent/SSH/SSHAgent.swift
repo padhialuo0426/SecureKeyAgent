@@ -43,24 +43,7 @@ enum SSHAgent {
       out(sshPublic.path)
     }
   }
-  // One OpenSSH worker per operation. No persistent decrypted identity in the listener.
-  static func sign(_ request: Data) throws -> Data {
-    try PolicyStore.load().permit("local/identity")
-    try encrypted(identity)
-    return try SSHImport.withFile(identity) { bytes in
-      try PrivateAgent.withKey(bytes, wipeAfterWrite: true, local: true) { socket in
-        try socket.sendPacket(request)
-        let response = try socket.packet()
-        try require(response.first == 14, "Invalid worker response")
-        return response
-      }
-    }
-  }
-  static func serve() throws {
-    try secureDirectory(vault)
-    try regular(Passphrase.ssh.file)
-    try encrypted(identity)
-    _ = try helper("askpass")
+  static func localIdentity() throws -> SSHIdentity {
     let fields = try String(contentsOf: sshPublic, encoding: .utf8).split(whereSeparator: {
       $0.isWhitespace
     })
@@ -68,8 +51,16 @@ enum SSHAgent {
       ["ecdsa-sha2-nistp521", "ssh-mldsa44-ed25519"].contains(fields[0]),
       pub.starts(with: SSHFrame.field(Data(fields[0].utf8)))
     else { throw Failure("Invalid public key") }
+    return SSHIdentity(name: "identity", algorithm: String(fields[0]), blob: pub)
+  }
+  static func serve() throws {
+    try secureDirectory(vault)
+    try regular(Passphrase.ssh.file)
+    try encrypted(identity)
+    _ = try helper("askpass")
+    let id = try localIdentity()
     try lock("ssh") {
-      try listen { request, _ in try SSHFrame.response(request, publicKey: pub, sign: sign) }
+      try FileSigningPool.serve(id, local: true, path: authSocket)
     }
   }
   static func listen(

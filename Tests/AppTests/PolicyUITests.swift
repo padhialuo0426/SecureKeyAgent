@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+import Foundation
+import KeyModel
+import Testing
+
+@testable import KeyManager
+
+private func demo(_ group: String, _ identity: String, parent: String? = nil) -> KeyInfo {
+  let provider: Provider = group == "gpg" ? .gpg : group == "enclave" ? .enclave : .ssh
+  return KeyInfo(
+    group + ":" + identity, provider, "demo", "RSA", identity, ["sign"], group, "always",
+    parent: parent, policyGroup: group, policyName: group == "gpg" ? identity : "demo")
+}
+
+@Test func confirmationBindsLifetimeAndIdentity() {
+  for group in ["named", "local", "ssh", "gpg"] {
+    var key = demo(group, "fingerprint42")
+    #expect(key.supportsSession)
+    #expect(KeyAction(.temporary, key: key, keys: [key]).blocked != nil)
+    key.temporaryAvailable = true
+    var action = KeyAction(.temporary, key: key, keys: [key])
+    #expect(action.arguments("") == nil)
+    #expect(action.arguments("AUTO PERSISTENT") == nil)
+    #expect(
+      action.arguments("AUTO TEMPORARY") == [
+        "_grant", group, key.policyName!, key.fingerprint, "temporary", "AUTO TEMPORARY",
+      ])
+    action.kind = .persistent
+    #expect(action.arguments("AUTO TEMPORARY") == nil)
+    #expect(
+      action.arguments("AUTO PERSISTENT") == [
+        "_grant", group, key.policyName!, key.fingerprint, "persistent", "AUTO PERSISTENT",
+      ])
+    key.level = "deny"
+    #expect(KeyAction(.persistent, key: key, keys: [key]).arguments("AUTO PERSISTENT") == nil)
+  }
+  let hardware = demo("enclave", "hardware")
+  #expect(!hardware.supportsSession)
+  #expect(
+    KeyAction(.persistent, key: hardware, keys: [hardware]).arguments("AUTO PERSISTENT") != nil)
+}
+
+@Test func deletionShowsOnlyAffectedSubkeys() {
+  let primary = demo("gpg", "primary01234567")
+  let sub = demo("gpg", "subkey-12345678", parent: primary.fingerprint)
+  let all = [primary, sub, demo("gpg", "other")]
+  let action = KeyAction(.delete, key: primary, keys: all)
+  #expect(action.children == [sub.fingerprint])
+  #expect(action.arguments("12345678") == nil)
+  #expect(
+    action.arguments("01234567") == ["_delete", primary.id, primary.fingerprint, sub.fingerprint])
+  let child = KeyAction(.delete, key: sub, keys: all)
+  #expect(child.arguments("12345678") == ["_delete", sub.id, sub.fingerprint])
+}
+
+@MainActor @Test func repositoryLinkUsesPublicProject() {
+  #expect(AboutView.repository.absoluteString == "https://github.com/padhialuo0426/SecureKeyAgent")
+}
+
+@Test func privateExportRequiresSoftwareIdentityAndExplicitPlaintextConsent() {
+  let rsa = demo("named", "SHA256:sample")
+  #expect(rsa.canExportPlaintext)
+  #expect(rsa.exportArguments(plain: true, confirmation: "EXPORT", path: "out") == nil)
+  #expect(
+    rsa.exportArguments(plain: true, confirmation: "EXPORT PLAINTEXT", path: "out") == [
+      "_export", "plaintext", rsa.id, rsa.fingerprint, "out", "EXPORT PLAINTEXT",
+    ])
+  let gpg = demo("gpg", "gpg-key")
+  #expect(gpg.canExportPrivate && !gpg.canExportPlaintext)
+  #expect(gpg.exportArguments(plain: false, confirmation: "", path: "out") != nil)
+  let fido = KeyInfo(
+    "named:fido", .ssh, "FIDO", "Ed25519 · FIDO", "fido", ["sign"], "named", "always")
+  var blocked = rsa
+  blocked.level = "deny"
+  for item in [demo("enclave", "hardware"), fido, blocked] {
+    #expect(!item.canExportPrivate)
+    #expect(item.exportArguments(plain: false, confirmation: "", path: "out") == nil)
+    #expect(item.exportArguments(plain: true, confirmation: "EXPORT PLAINTEXT", path: "out") == nil)
+  }
+}

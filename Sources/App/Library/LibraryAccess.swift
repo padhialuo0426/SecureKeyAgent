@@ -34,7 +34,8 @@ struct LibraryAccess: View {
         .foregroundStyle(.secondary).multilineTextAlignment(.center)
         Button(tr("Open Library", "打开密钥库", "打開金鑰庫", "ライブラリを開く", "보관함 열기")) {
           opened = true
-        }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+        }.buttonStyle(.borderedProminent).tint(.slateAccent).controlSize(.large).keyboardShortcut(
+          .defaultAction)
       }.frame(maxWidth: 440).padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
       LibraryView()
@@ -79,6 +80,10 @@ struct AccessMenu: View {
           "GPG 임시 승인 취소")
       ) {
         store.perform(["gpg", "lock"])
+      }
+      Button(tr("End hardware approvals", "结束硬件密钥授权", "結束硬體金鑰授權", "ハードウェア鍵の承認を終了", "하드웨어 키 승인 종료"))
+      {
+        store.lockHardware()
       }
     } label: {
       Label(tr("Access", "访问策略", "存取政策", "アクセス", "접근 정책"), systemImage: "lock.shield")

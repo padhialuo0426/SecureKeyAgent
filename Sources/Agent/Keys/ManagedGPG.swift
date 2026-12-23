@@ -96,7 +96,19 @@ enum ManagedGPG {
     guard fm.fileExists(atPath: gpgHome.appendingPathComponent("pubring.kbx").path) else {
       return []
     }
-    return parse(try publicData(["--with-colons", "--with-keygrip", "--list-keys"]), rules: rules)
+    let data = try publicData(["--with-colons", "--with-keygrip", "--list-keys"])
+    let metadata = GPGKey.keys(data)
+    return parse(data, rules: rules).map { value in
+      var entry = value
+      let grips = metadata.first { $0.fingerprint == entry.fingerprint }?.grips ?? []
+      entry.hasPrivateMaterial =
+        !grips.isEmpty
+        && grips.allSatisfy {
+          fm.fileExists(
+            atPath: gpgHome.appendingPathComponent("private-keys-v1.d/" + $0 + ".key").path)
+        }
+      return entry
+    }
   }
   static func generate(
     _ value: String, algorithm: String, bits: Int, role: String, expiry: String, sub: Bool

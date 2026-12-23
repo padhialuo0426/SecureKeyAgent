@@ -17,14 +17,14 @@ struct PolicyStamp: Equatable {
   }
 }
 enum PolicyFile {
-  static func read(_ url: URL) throws -> (Data, PolicyStamp) {
+  static func read(_ url: URL, maximum: Int = 4096) throws -> (Data, PolicyStamp) {
     let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
     try require(fd >= 0, "Cannot open policy")
     defer { close(fd) }
     var s = stat()
     try require(
       fstat(fd, &s) == 0 && s.st_mode & S_IFMT == S_IFREG && s.st_mode & 0o077 == 0
-        && s.st_uid == getuid() && s.st_nlink == 1 && s.st_size > 0 && s.st_size <= 4096,
+        && s.st_uid == getuid() && s.st_nlink == 1 && s.st_size > 0 && s.st_size <= maximum,
       "Unsafe policy file")
     let stamp = PolicyStamp(s)
     var bytes = Data(count: Int(s.st_size))

@@ -2,6 +2,16 @@
 
 **English** · [简体中文](CHANGELOG.zh-CN.md) · [Home](README.md)
 
+## 1.1.0 · 2026-12-23
+
+- Drag the divider to resize the key list. Switching keys now keeps the divider in place.
+- Identify L0 by its gold lock, text and arrow in light and dark modes. Choose temporary or persistent access per key. Named SSH keys also support L1.
+- Right-click a key for common actions. Import SSH keys, export a selected key to an encrypted same-Mac archive or confirm deletion by fingerprint.
+- Plaintext export for eligible SSH software keys requires typed confirmation and separate authentication. Secure Enclave and FIDO private keys cannot be exported.
+- Click the version button to open the repository and license information.
+
+Secure Enclave retains its hardware authentication requirements. A persistent setting remembers the policy, not an authenticated session.
+
 ## 1.0.0 · 2026-12-23
 
 First macOS app release for Apple silicon. This build requires macOS 27 or later.

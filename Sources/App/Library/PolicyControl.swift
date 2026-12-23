@@ -4,52 +4,103 @@ import SwiftUI
 
 struct PolicyControl: View {
   let key: KeyInfo
-  let apply: ([String]) -> Void
-
+  let store: Library
   var body: some View {
-    if let group = key.policyGroup, let name = key.policyName {
-      if group == "job" {
+    if key.policyGroup != nil {
+      VStack(alignment: .leading, spacing: 7) {
         if key.level == "auto" {
-          UnattendedLabel()
+          Menu(policyName("auto")) {
+            PolicyActions(key: key, store: store)
+          }
+          .menuStyle(.button)
+          .menuIndicator(.hidden)
+          .buttonStyle(UnattendedMenuStyle())
+          .fixedSize()
+          .accessibilityLabel(policyName("auto"))
+          if key.provider == .enclave {
+            Text(
+              key.temporaryGrant == true
+                ? tr(
+                  "Temporary · until the app closes", "临时 · 退出应用时结束", "暫時 · 結束應用程式即失效", "アプリ終了時まで",
+                  "앱 종료 시까지")
+                : tr(
+                  "Persistent policy · macOS may require approval", "永久策略 · macOS 仍可要求认证",
+                  "永久政策 · 系統仍可要求認證", "永続設定 · OS の承認が必要な場合あり", "영구 정책 · macOS 인증이 필요할 수 있음")
+            )
+            .font(.callout)
+          } else {
+            Text(
+              key.temporaryGrant == true
+                ? tr(
+                  "Temporary · until revoked or restarted", "临时 · 撤销或重启后结束", "暫時 · 撤銷或重新啟動後結束",
+                  "一時的 · 取り消しまたは再起動まで", "임시 · 해제 또는 재시작까지")
+                : tr(
+                  "Persistent · stays active after restart", "永久 · 重启后仍然生效", "永久 · 重新啟動後仍有效",
+                  "永続 · 再起動後も有効", "영구 · 재시작 후에도 유지")
+            )
+            .font(.callout)
+          }
         } else {
-          Label(policyName(key.level), systemImage: "lock.shield")
+          Menu {
+            PolicyActions(key: key, store: store)
+          } label: {
+            Label(policyName(key.level), systemImage: "lock.shield")
+              .foregroundStyle(.primary).labelStyle(.titleAndIcon)
+          }
+          .menuStyle(.button).buttonStyle(.bordered).controlSize(.large)
+          .fixedSize().foregroundStyle(.primary)
         }
-      } else if key.level == "auto" {
-        Menu {
-          actions(group, name)
-        } label: {
-          UnattendedLabel(interactive: true)
+        if key.level == "deny" {
+          Text(
+            tr(
+              "Private operations are blocked. Change the policy to use this key.",
+              "当前禁止私钥操作，修改访问策略后可用。", "目前禁止私鑰操作，變更存取政策後可用。",
+              "秘密鍵操作は禁止されています。ポリシーを変更してください。", "키 사용이 차단되었습니다. 정책을 변경하세요.")
+          ).font(.callout)
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-      } else {
-        Menu {
-          actions(group, name)
-        } label: {
-          Label(policyName(key.level), systemImage: "lock.shield")
-        }.fixedSize()
       }
-    }
-  }
-
-  @ViewBuilder private func actions(_ group: String, _ name: String) -> some View {
-    let levels =
-      ["ssh", "gpg"].contains(group) ? ["session", "always", "deny"] : ["always", "deny"]
-    ForEach(levels, id: \.self) { level in
-      Button(policyName(level)) { apply(["policy", "set", group, name, level]) }
-    }
-    Button(tr("Inherit default", "继承默认策略", "繼承預設政策", "既定値を継承", "기본값 상속")) {
-      apply(["policy", "reset", group, name])
     }
   }
 }
 
-struct UnattendedLabel: View {
+struct PolicyActions: View {
+  let key: KeyInfo
+  let store: Library
+  var body: some View {
+    if let group = key.policyGroup, let name = key.policyName {
+      Button(policyName("auto") + "…", systemImage: "lock.open.fill") {
+        store.confirm(.temporary, key: key)
+      }
+      let levels =
+        group == "job"
+        ? ["deny"] : (key.supportsSession ? ["session", "always", "deny"] : ["always", "deny"])
+      ForEach(levels, id: \.self) { level in
+        Button {
+          store.perform(["policy", "set", group, name, level])
+        } label: {
+          if key.level == level {
+            Label(policyName(level), systemImage: "checkmark")
+          } else {
+            Text(policyName(level))
+          }
+        }
+      }
+      if group != "job" {
+        Divider()
+        Button(tr("Inherit default", "继承默认策略", "繼承預設政策", "既定値を継承", "기본값 상속")) {
+          store.perform(["policy", "reset", group, name])
+        }
+      }
+    }
+  }
+}
+
+// Style the menu button itself so macOS cannot replace the warning colors
+// with the standard bordered menu's foreground and disclosure indicator.
+private struct UnattendedMenuStyle: ButtonStyle {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.colorSchemeContrast) private var contrast
-  var interactive = false
+  @Environment(\.isEnabled) private var enabled
   private var gold: Color {
     if scheme == .dark {
       return contrast == .increased
@@ -59,17 +110,27 @@ struct UnattendedLabel: View {
       ? Color(red: 0.35, green: 0.22, blue: 0) : Color(red: 0.47, green: 0.32, blue: 0)
   }
 
-  var body: some View {
-    HStack(spacing: 6) {
-      Label(policyName("auto"), systemImage: "lock.open.fill").labelStyle(.titleAndIcon)
-      if interactive {
-        Image(systemName: "chevron.down").font(.caption.weight(.semibold)).accessibilityHidden(true)
-      }
+  private var fill: Color {
+    scheme == .dark
+      ? Color(red: 0.25, green: 0.21, blue: 0.11)
+      : Color(red: 1, green: 0.95, blue: 0.81)
+  }
+
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(spacing: 7) {
+      Image(systemName: "lock.open.fill")
+      Text(policyName("auto"))
+      Image(systemName: "chevron.down").font(.caption.weight(.semibold))
     }
     .font(.body.weight(.medium))
-    .foregroundStyle(gold)
-    .padding(.horizontal, 10).padding(.vertical, 4)
-    .background(Color.yellow.opacity(scheme == .dark ? 0.09 : 0.15), in: Capsule())
+    .foregroundStyle(enabled ? gold : Color.secondary)
+    .padding(.horizontal, 12).padding(.vertical, 6)
+    .background(enabled ? fill : Color.secondary.opacity(0.12), in: Capsule())
+    .overlay(
+      Capsule().strokeBorder(
+        gold.opacity(contrast == .increased || configuration.isPressed ? 1 : 0.45))
+    )
+    .scaleEffect(configuration.isPressed ? 0.98 : 1)
     .contentShape(Capsule())
   }
 }

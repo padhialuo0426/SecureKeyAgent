@@ -25,6 +25,8 @@ case "${2:-}" in
 esac
 app=".build/$name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
+install -m 644 LICENSE "$app/Contents/Resources/LICENSE.txt"
+install -m 644 NOTICE "$app/Contents/Resources/NOTICE.txt"
 install -m 700 "$bin/KeyManager" "$app/Contents/MacOS/KeyManager"
 target="$app/Contents/Helpers/$helper"
 install -m 700 "$bin/SecureKeyAgent" "$target"
@@ -51,8 +53,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>KeyManager</string>
 <key>CFBundleName</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$identifier</string>
-<key>CFBundleVersion</key><string>3</string>
-<key>CFBundleShortVersionString</key><string>1.0.0</string>
+<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>1.1.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Keys</string>
 <key>CFBundleIconName</key><string>Keys</string>

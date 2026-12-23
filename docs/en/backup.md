@@ -17,6 +17,6 @@ The archive keeps sealed SSH records, supported personal key files, hardware han
 1. Use the same Mac and user account. Disable both [background services](services.md). The destination must be empty and have no stored policy. A restore cannot merge two libraries.
 2. Open **Library Backup → Restore Library**. Select the archive and approve the system prompt.
 3. Compare every fingerprint with a trusted record. Verify an SSH signature and test GPG signing and decryption, including a previously encrypted test file. Keep the backup until all checks pass.
-4. Review [access levels](access.md). Eligible keys start with L1 for 10 minutes. Re-enable services and select the SSH identities to offer.
+4. Review [access levels](access.md). Imported SSH and GPG keys start with L1 for 10 minutes. Named SSH and hardware keys default to L2. Re-enable services and select the SSH identities to offer.
 
 A public export is for sharing and verification. It cannot replace a backup. For a separate recovery plan, see [Security](../../SECURITY.md).

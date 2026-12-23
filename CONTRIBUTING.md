@@ -4,7 +4,7 @@
 
 ## Run an isolated build
 
-Use an Apple silicon Mac with Xcode 27, Swift 6.4, Python 3 and Homebrew GnuPG under `/opt/homebrew`. The Swift package targets macOS 26. The app’s deployment floor is the highest minimum required by the bundled components. The 1.0.0 image requires macOS 27.
+Use an Apple silicon Mac with Xcode 27, Swift 6.4, Python 3 and Homebrew GnuPG under `/opt/homebrew`. The Swift package targets macOS 26. The app’s deployment floor is the highest minimum required by the bundled components. The 1.1.0 image requires macOS 27.
 
 Run `make preview` and open `.build/SecureKeyAgent Preview.app`. Use disposable identities. The preview uses a separate Keychain service and the folder `~/Library/Application Support/SecureKeyAgent Preview`. Preview copies share that folder. Keep the app in one location. It cannot register production login services.
 

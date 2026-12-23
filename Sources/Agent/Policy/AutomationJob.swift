@@ -59,9 +59,11 @@ enum AutomationJob {
       out("L0 auto · " + name + " · " + id.fingerprint + " · " + socket(name))
     }
   }
-  static func update(_ name: String, enable: Bool) throws {
+  static func update(_ name: String, enable: Bool, desktop: DesktopGrant? = nil) throws {
     let id = try read(name)
-    if enable { try PolicyConsent.warning(name + " " + id.fingerprint, persistent: true) }
+    if enable {
+      try PolicyConsent.warning(name + " " + id.fingerprint, persistent: true, desktop: desktop)
+    }
     try PolicyStore.change(
       "job " + name + " " + id.fingerprint + " → " + (enable ? "L0 auto" : "deny")
     ) {

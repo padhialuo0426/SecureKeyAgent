@@ -21,7 +21,7 @@ struct Envelope: Codable, Equatable {
   var sealedSecret: Data? = nil
   static func fileProtection() throws -> Self {
     #if INTEGRATION_FIXTURE
-      return Envelope(key: Data(), ct: Data(repeating: 7, count: 32))
+      return Envelope(key: Data(), ct: Data(repeating: 7, count: 32), deviceOwner: true)
     #else
       let key = try WrappingKey(accessControl: policy())
       let pair = try key.publicKey.encapsulate()
@@ -74,8 +74,10 @@ enum Passphrase: String {
       try secret(approval: approval, reason: reason)
     }
   }
-  func emitJob(_ key: SymmetricKey) throws {
-    try emitBytes(approval: nil, destination: STDOUT_FILENO, beforeWrite: {}) { key }
+  func emitJob(
+    _ key: SymmetricKey, to fd: Int32 = STDOUT_FILENO, beforeWrite: () throws -> Void = {}
+  ) throws {
+    try emitBytes(approval: nil, destination: fd, beforeWrite: beforeWrite) { key }
   }
   private func emitBytes(
     approval: SigningAuthorization?, destination: Int32, beforeWrite: () throws -> Void,
@@ -111,9 +113,18 @@ enum Passphrase: String {
 func askpass() throws {
   try require(
     ["/usr/bin/ssh-add", "/usr/bin/ssh-keygen"].contains(parentPath()), "Untrusted caller")
+  if try parentPath() == "/usr/bin/ssh-add",
+    ProcessInfo.processInfo.environment["SKA_FILE_APPROVAL"] == "1"
+  {
+    return try GPGPinentry.request()
+  }
   let state = try PolicyStore.load()
   try state.permit("local/identity")
-  try Passphrase.ssh.emit(beforeWrite: { try PolicyStore.check(state) })
+  let reason = try ProcessInfo.processInfo.environment["SKA_EXPORT_DESTINATION"].map {
+    destination in
+    TouchIDPrompt.export("identity", try SSHAgent.localIdentity().fingerprint, destination).reason()
+  }
+  try Passphrase.ssh.emit(reason: reason, beforeWrite: { try PolicyStore.check(state) })
 }
 func pinentry() throws {
   let agent = URL(fileURLWithPath: try GPGTools.path("gpg-agent"))
@@ -124,9 +135,9 @@ func pinentry() throws {
   while let line = readLine() {
     let cmd = line.split(separator: " ").first ?? ""
     switch cmd {
-    case "GETPIN":
+    case "GETPIN", "CONFIRM":
       do {
-        try GPGPinentry.request()
+        try GPGPinentry.request(confirmation: cmd == "CONFIRM")
         out("OK")
       } catch { out("ERR 83886179 Canceled") }
       return

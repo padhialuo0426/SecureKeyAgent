@@ -192,7 +192,8 @@ struct Generator: View {
               String(bits), usage, expiry,
             ])
           }
-        }.keyboardShortcut(.defaultAction).disabled(!valid || spec == nil)
+        }.buttonStyle(.borderedProminent).tint(.slateAccent).keyboardShortcut(.defaultAction)
+          .disabled(!valid || spec == nil)
       }
     }.padding(26).frame(width: 500)
   }

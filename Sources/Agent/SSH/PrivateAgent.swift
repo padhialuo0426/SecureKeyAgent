@@ -6,6 +6,7 @@ import Foundation
 /// The agent inherits a detached listener containing exactly our one connection.
 /// ssh-add connects only to an authenticated, single-client loader.
 enum PrivateAgent {
+  typealias Approval = (Int32, () throws -> Void) throws -> Void
   static func listener(_ path: String) throws -> AgentSocket {
     let server = try AgentSocket()
     try server.attach(path, listening: true)
@@ -35,7 +36,7 @@ enum PrivateAgent {
   }
   static func withKey<T>(
     _ bytes: UnsafeMutableRawBufferPointer, wipeAfterWrite: Bool, local: Bool = false,
-    job: String? = nil, named: String? = nil,
+    job: String? = nil, named: String? = nil, approve: Approval? = nil,
     _ body: (AgentSocket) throws -> T
   ) throws -> T {
     let staging = URL(fileURLWithPath: "/tmp/ska-" + UUID().uuidString)
@@ -61,7 +62,7 @@ enum PrivateAgent {
         socket.packet(timeout: 4) == Data([12, 0, 0, 0, 0]),
         "OpenSSH private socket activation unavailable")
       try load(
-        bytes, path: loader, agent: socket, local: local, job: job, named: named,
+        bytes, path: loader, agent: socket, local: local, job: job, named: named, approve: approve,
         wipe: wipeAfterWrite)
       return try body(socket)
     }
@@ -69,7 +70,7 @@ enum PrivateAgent {
 
   private static func load(
     _ material: UnsafeMutableRawBufferPointer, path: String, agent: AgentSocket, local: Bool,
-    job: String?, named: String?,
+    job: String?, named: String?, approve: Approval?,
     wipe: Bool
   ) throws {
     let server = try listener(path)
@@ -90,6 +91,7 @@ enum PrivateAgent {
       environment["SSH_ASKPASS_REQUIRE"] = "never"
       environment.removeValue(forKey: "SSH_ASKPASS")
     }
+    if approve != nil { environment["SKA_FILE_APPROVAL"] = "1" }
     let child = try ForegroundChild(
       "/usr/bin/ssh-add", ["-q", "-k", "-"], env: environment,
       input: input.fileHandleForReading.fileDescriptor)
@@ -102,12 +104,26 @@ enum PrivateAgent {
       peer.pid == child.pid && (try processPath(peer.pid)) == "/usr/bin/ssh-add",
       "Unexpected key loader")
     _ = try peer.verifiedCode()
+    let replyPath = GPGPinentry.path(child.pid)
+    let callback = approve != nil ? try listener(replyPath) : nil
+    defer { if callback != nil { unlink(replyPath) } }
     let dest = input.fileHandleForWriting.fileDescriptor
     try BoundedIO.nonblocking(dest)
     try BoundedIO.send(
       UnsafeRawBufferPointer(material), to: dest, until: .now.advanced(by: .seconds(5)))
     if wipe { LockedMemory.wipe(material) }
     try input.fileHandleForWriting.close()
+    if let approve, let callback {
+      try BoundedIO.wait(callback.fd, event: Int16(POLLIN), until: .now.advanced(by: .seconds(10)))
+      try GPGPinentry.respond(
+        listener: callback, child: child.pid,
+        verifyChild: {
+          try require(
+            peer.pid == child.pid && (try processPath(peer.pid)) == "/usr/bin/ssh-add",
+            "Loader changed")
+          _ = try peer.verifiedCode()
+        }, operation: approve)
+    }
     try transfer(from: connection.fd, to: agent.fd)
     try child.wait(3)
   }

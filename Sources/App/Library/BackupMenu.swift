@@ -18,6 +18,8 @@ struct BackupMenu: View {
 
   var body: some View {
     Menu {
+      Button(SSHImportView.title, systemImage: "square.and.arrow.down") { store.importing = true }
+      Divider()
       Button(backup, action: save).disabled(store.keys.isEmpty)
       Button(restore, action: load).disabled(!store.keys.isEmpty)
     } label: {

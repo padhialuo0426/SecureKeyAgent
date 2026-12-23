@@ -2,7 +2,7 @@
 
 **English** · [简体中文](SECURITY.zh-CN.md) · [Home](README.md)
 
-SecureKeyAgent 1.0.0 has not had an independent security audit. Test a disposable identity before relying on the app for access to an important account. The current local disk image is ad hoc signed. It has no Apple notarization ticket or verified publisher identity.
+SecureKeyAgent 1.1.0 has not had an independent security audit. Test a disposable identity before relying on the app for access to an important account. The current local disk image is ad hoc signed. It has no Apple notarization ticket or verified publisher identity.
 
 ## Before approving a request
 

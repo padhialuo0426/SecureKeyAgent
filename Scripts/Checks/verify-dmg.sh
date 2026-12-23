@@ -20,6 +20,8 @@ ditto "$mount/SecureKeyAgent.app" "$app"
 hdiutil detach "$mount"
 attached=false
 codesign --verify --strict --deep "$app"
+cmp LICENSE "$app/Contents/Resources/LICENSE.txt"
+cmp NOTICE "$app/Contents/Resources/NOTICE.txt"
 helpers="$app/Contents/Helpers"
 for binary in "$app/Contents/MacOS/KeyManager" "$helpers/secure-key-agent-manager"; do
   if LC_ALL=C grep -aFq "/Users/" "$binary"; then

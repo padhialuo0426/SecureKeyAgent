@@ -27,12 +27,13 @@ enum GPGAgent {
       try Passphrase.gpg.initialize()
     }
   }
-  static func execute(_ args: [String]) throws {
+  static func execute(_ args: [String], check: () throws -> Void = {}) throws {
     try secureDirectory(vault)
     try GPGTools.validateArguments(args)
     try regular(Passphrase.gpg.file)
     try initialize()
     try lock("gpg-client") {
+      try check()
       // Even single commands require a classified Pinentry request.
       var temporary: Process?
       defer { if let temporary { stop(temporary) } }

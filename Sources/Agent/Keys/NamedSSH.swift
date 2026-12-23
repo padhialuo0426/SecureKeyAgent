@@ -69,6 +69,10 @@ enum NamedSSH {
       TerminalSession.info(parent)?.kp_eproc.e_ppid == grand, getppid() == parent,
       let name = ProcessInfo.processInfo.environment["SKA_NAMED"]
     else { throw Failure("Unexpected caller") }
+    if path == "/usr/bin/ssh-add" && ProcessInfo.processInfo.environment["SKA_FILE_APPROVAL"] == "1"
+    {
+      return try GPGPinentry.request()
+    }
     let file = try directory(name).appendingPathComponent("envelope")
     try regular(file)
     let rules = try PolicyStore.load()
@@ -80,7 +84,15 @@ enum NamedSSH {
       ? PromptLanguage.current.text(
         "protect the new SSH key", "保护新 SSH 密钥", "保護新的 SSH 金鑰", "新しい SSH 鍵を保護", "새 SSH 키 보호")
       : TouchIDPrompt.legacySSH.reason()
-    let raw = try box.unlockFile(reason: reason + " · " + name, binding: domain)
+    var prompt = reason + " · " + name
+    if path == "/usr/bin/ssh-keygen",
+      let destination = ProcessInfo.processInfo.environment["SKA_EXPORT_DESTINATION"]
+    {
+      let id = try read(name)
+      try rules.permit(id.namedTarget)
+      prompt = TouchIDPrompt.export(name, id.fingerprint, destination).reason()
+    }
+    let raw = try box.unlockFile(reason: prompt, binding: domain)
     try PolicyStore.check(rules)
     try Passphrase.ssh.emitJob(
       HKDF<SHA256>.deriveKey(inputKeyMaterial: raw, info: domain, outputByteCount: 32))
@@ -106,16 +118,7 @@ enum NamedSSH {
     let id = try read(name)
     let path = destination ?? socket(name)
     try lock("named-" + name) {
-      try SSHAgent.listen(path: path) { request, _ in
-        try SSHFrame.route(request, keys: [id]) { _, packet in
-          try withKey(id) { socket in
-            try socket.sendPacket(packet)
-            let reply = try socket.packet()
-            try require(reply.first == 14, "Signing refused")
-            return reply
-          }
-        }
-      }
+      try FileSigningPool.serve(id, local: false, path: path)
     }
   }
 }

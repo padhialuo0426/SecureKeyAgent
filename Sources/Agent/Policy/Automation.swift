@@ -7,6 +7,7 @@ import Security
 
 extension SSHIdentity {
   var target: String { "ssh/" + fingerprint }
+  var namedTarget: String { "named/" + fingerprint }
 }
 
 enum Automation {
@@ -34,32 +35,38 @@ enum Automation {
       + Data(SHA256.hash(data: r.ciphertext))
   }
   // Only the signing capability is added. Export still uses the owner-protected record.
-  static func persistent(_ record: SSHRecord) throws -> Envelope {
+  static func persistent(_ record: SSHRecord, desktop: DesktopGrant? = nil) throws -> Envelope {
     let id = record.identity
-    try PolicyConsent.warning(id.name + " " + id.fingerprint, persistent: true)
+    try PolicyConsent.warning(id.name + " " + id.fingerprint, persistent: true, desktop: desktop)
     let secret = try record.wrapped.unlock(
       reason: prompt(id.name + " " + id.fingerprint, persistent: true), binding: id.binding)
+    return try wrap(secret, binding: binding(record))
+  }
+  static func wrap(_ secret: SymmetricKey, binding: Data) throws -> Envelope {
     let (initial, wrapping) = try create()
     var envelope = initial
     envelope.sealedSecret = try secret.withUnsafeBytes { raw in
       try LockedMemory.withBytes(count: raw.count) { buffer in
         buffer.copyMemory(from: raw)
-        return try LockedMemory.seal(buffer, using: wrapping, binding: binding(record))
+        return try LockedMemory.seal(buffer, using: wrapping, binding: binding)
       }
     }
-    try require(restore(envelope, record) == secret, "Automation verification failed")
+    try require(restore(envelope, binding: binding) == secret, "Automation verification failed")
     return envelope
   }
   static func restore(_ env: Envelope, _ record: SSHRecord) throws -> SymmetricKey {
+    try restore(env, binding: binding(record))
+  }
+  static func restore(_ env: Envelope, binding: Data) throws -> SymmetricKey {
     guard let sealed = env.sealedSecret else { throw Failure("Missing auto capability") }
-    return try Envelope.recover(sealed, with: raw(env), binding: binding(record))
+    return try Envelope.recover(sealed, with: raw(env), binding: binding)
   }
   static func prompt(_ target: String, persistent: Bool) -> String {
     let t = PromptLanguage.current.text
     let operation =
       persistent
       ? t(
-        "allow unattended signing across restarts", "允许跨重启免验证签名", "允許跨重啟免驗證簽署", "再起動後も無人署名を許可",
+        "allow unattended use across restarts", "允许跨重启免验证使用", "允許跨重啟免驗證簽署", "再起動後も無人署名を許可",
         "재시작 후에도 무인 서명 허용")
       : t(
         "allow unattended use until lock or restart", "允许免验证使用，直至锁定或重启", "允許免驗證使用，直至鎖定或重啟",
@@ -119,7 +126,9 @@ final class TemporaryGrants: @unchecked Sendable {
     guard answer.first == 6 else { throw Failure("Automatic approval refused") }
     return String(decoding: answer.dropFirst(), as: UTF8.self)
   }
-  func listen(allowed: [SSHIdentity] = []) throws -> AgentSocket {
+  func listen(allowed: [SSHIdentity] = [], file: SSHIdentity? = nil, local: Bool = false) throws
+    -> AgentSocket
+  {
     let path = Self.path(gpg)
     var st = stat()
     if lstat(path, &st) == 0 {
@@ -142,17 +151,27 @@ final class TemporaryGrants: @unchecked Sendable {
         }
         DispatchQueue.global().async {
           defer { slots.signal() }
-          do { try server.handle(c, allowed: allowed) } catch { try? c.sendPacket(Data([5])) }
+          do { try server.handle(c, allowed: allowed, file: file, local: local) } catch {
+            try? c.sendPacket(Data([5]))
+          }
         }
       }
     }
     return socket
   }
-  private func handle(_ c: AgentSocket, allowed: [SSHIdentity]) throws {
+  private func handle(_ c: AgentSocket, allowed: [SSHIdentity], file: SSHIdentity?, local: Bool)
+    throws
+  {
     guard let peer = SigningPeer(c), peer.isCurrent, try peer.identity.matchesCurrentBuild() else {
       throw Failure("Unexpected policy caller")
     }
     let request = String(decoding: try c.packet(timeout: 3), as: UTF8.self)
+    if request == "targets" {
+      let names =
+        allowed.map(\.target) + (file.map { [local ? "local/identity" : $0.namedTarget] } ?? [])
+      try c.sendPacket(Data([6]) + Data(names.joined(separator: "\n").utf8))
+      return
+    }
     if request == "list" {
       prune()
       let names = mutex.withLock { grants.keys.sorted().joined(separator: "\n") }
@@ -161,10 +180,11 @@ final class TemporaryGrants: @unchecked Sendable {
     }
     let requested = try Self.requestedKey(request)
     let rules = try PolicyStore.load()
-    guard let session = peer.session, let window else {
-      throw Failure("Use an interactive local terminal")
-    }
-    let grant = SigningAuthorization(window, pid: session.sid, gpg: gpg, temporary: true)
+    let session = peer.session
+    if session == nil { try DesktopGrant.verifyParent(of: peer.pid) }
+    guard let window else { throw Failure("No authorization window") }
+    let grant = SigningAuthorization(
+      window, pid: session?.sid ?? peer.pid, gpg: gpg, temporary: true)
     let label: String
     let key: String
     let envelope: Envelope
@@ -178,6 +198,17 @@ final class TemporaryGrants: @unchecked Sendable {
       envelope = try JSONDecoder().decode(
         Envelope.self, from: Data(contentsOf: Passphrase.gpg.file))
       binding = Passphrase.gpg.binding
+    } else if let file {
+      try require(
+        requested == (local ? "local:identity" : "named:" + file.name), "Identity not served")
+      let item = try local ? SSHAgent.localIdentity() : NamedSSH.read(file.name)
+      try require(file == item, "Identity changed")
+      let protectedKey = try ProtectedIdentity.ssh(item, local: local)
+      key = protectedKey.target
+      try rules.permit(key)
+      label = item.name + " " + item.fingerprint
+      envelope = protectedKey.owner
+      binding = protectedKey.domain
     } else {
       let item = try SSHKeychain.read(requested)
       try rules.permit(item.identity.target)
@@ -188,11 +219,13 @@ final class TemporaryGrants: @unchecked Sendable {
       envelope = item.wrapped
       binding = item.identity.binding
     }
-    _ = try envelope.unlock(
+    _ = try envelope.unlockFile(
       reason: Automation.prompt(label, persistent: false), binding: binding, approval: grant)
     grant.context.interactionNotAllowed = true
     try grant.check()
-    try require(peer.session == session, "Session changed")
+    try require(peer.isCurrent && peer.session == session, "Session changed")
+    if session == nil { try DesktopGrant.verifyParent(of: peer.pid) }
+    try PolicyStore.check(rules)
     mutex.withLock { grants[key] = grant }
     do { try c.sendPacket(Data([6]) + Data(key.utf8)) } catch {
       mutex.withLock { if grants[key] === grant { grants[key] = nil } }

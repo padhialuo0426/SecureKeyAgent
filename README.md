@@ -6,11 +6,11 @@
 
 SecureKeyAgent is a Mac app for managing SSH, OpenPGP and Secure Enclave keys. Choose which keys your apps can use, review their fingerprints and approve private operations through macOS.
 
-**Version 1.0.0** · Apple silicon · macOS 27 or later for this disk image
+**Version 1.1.0** · Apple silicon · macOS 27 or later for this disk image
 
 ## Install and open
 
-1. Open `SecureKeyAgent-1.0.0-macOS-arm64.dmg` and drag **SecureKeyAgent** to **Applications**. Eject the image.
+1. Open `SecureKeyAgent-1.1.0-macOS-arm64.dmg` and drag **SecureKeyAgent** to **Applications**. Eject the image.
 2. Launch the app and choose **Open Library**. Review any Keychain request from the bundled helper.
 3. Choose **New Key** (⌘N) or restore a [backup from this Mac](docs/en/backup.md) before creating a key. Open **Background Services** to enable SSH or GPG.
 

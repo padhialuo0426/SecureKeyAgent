@@ -6,12 +6,15 @@ import SwiftUI
   var body: some Scene {
     Window("SecureKeyAgent", id: "library") {
       LibraryAccess().frame(minWidth: 860, minHeight: 555)
-        .tint(.slateAccent)
         .onAppear {
           NSApp.setActivationPolicy(.regular)
           NSApp.activate(ignoringOtherApps: true)
         }
     }.defaultSize(width: 1010, height: 680)
+      .commands { AboutCommands() }
+    Window(AboutView.title, id: "about") { AboutView() }
+      .windowResizability(.contentSize)
+      .restorationBehavior(.disabled)
   }
 }
 struct Emblem: View {
@@ -27,12 +30,8 @@ struct LibraryView: View {
   @ViewState private var store = Library()
   @ViewState private var services = false
   var all: String { tr("All Keys", "所有密钥", "所有金鑰", "すべての鍵", "모든 키") }
-  var libraryName: String {
-    if ManagerBuild.production {
-      return tr("Local key library", "本机密钥库", "本機金鑰庫", "ローカルの鍵", "로컬 키 보관함")
-    }
-    return tr("Isolated preview", "独立预览版", "獨立預覽版", "独立プレビュー", "격리된 미리보기")
-  }
+  @Environment(\.openWindow) private var openWindow
+  @ViewState private var hoveringVersion = false
   var body: some View {
     @Bindable var model = store
     NavigationSplitView {
@@ -57,13 +56,22 @@ struct LibraryView: View {
               .badge(store.keys.filter { $0.provider == p }.count).tag(p.rawValue)
             }
           }
+          if ManagerBuild.production {
+            Section {
+              Button(ServicesView.title, systemImage: "gearshape.2") { services = true }
+                .foregroundStyle(.primary).buttonStyle(.bordered).controlSize(.large)
+            }
+          }
         }.listStyle(.sidebar)
-        if ManagerBuild.production {
-          Button(ServicesView.title, systemImage: "gearshape.2") { services = true }
-            .buttonStyle(.borderless).padding(.bottom, 12)
-        }
-        Label(libraryName, systemImage: "lock.shield").font(.callout).foregroundStyle(.secondary)
-          .padding(.bottom, 18)
+        Button("SecureKeyAgent " + AboutView.release) { openWindow(id: "about") }
+          .buttonStyle(.plain).foregroundStyle(.primary)
+          .padding(.horizontal, 9).padding(.vertical, 6)
+          .background(
+            .primary.opacity(hoveringVersion ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 8)
+          )
+          .onHover { hoveringVersion = $0 }.help(AboutView.title)
+          .accessibilityHint(AboutView.title)
+          .padding(.bottom, 12)
       }.navigationSplitViewColumnWidth(min: 185, ideal: 204, max: 260)
     } detail: {
       VStack(spacing: 0) {
@@ -80,45 +88,30 @@ struct LibraryView: View {
             ContentUnavailableView.search(text: store.search)
           }
         } else {
-          HStack(spacing: 0) {
-            List(selection: Binding(get: { store.current?.id }, set: { store.selected = $0 })) {
-              ForEach(store.visible) { k in
-                HStack(spacing: 10) {
-                  Emblem(provider: k.provider, size: 32)
-                  VStack(alignment: .leading, spacing: 3) {
-                    Text(k.name).fontWeight(.medium).lineLimit(1)
-                    Text((k.parent == nil ? "" : "↳ ") + k.algorithm).font(.caption)
-                      .foregroundStyle(.secondary).lineLimit(2)
-                  }
-                }.padding(.vertical, 6).tag(k.id)
-              }
-            }.listStyle(.inset).frame(minWidth: 195, idealWidth: 240, maxWidth: 260)
-            Divider()
-            if let key = store.current { Inspector(store: store, key: key).id(key.id) }
-          }
+          KeyBrowser(store: store)
         }
-        Divider()
-        HStack {
-          if store.busy {
-            ProgressView().controlSize(.small)
-            Text(tr("Working…", "正在处理…", "處理中…", "処理中…", "처리 중…"))
-          } else if !store.notice.isEmpty {
-            Label(store.notice, systemImage: "checkmark.circle").foregroundStyle(.green)
-          } else {
-            Text("SecureKeyAgent · " + libraryName)
-          }
-          Spacer()
-          if let warnings = store.inventory?.warnings, !warnings.isEmpty {
-            Button {
-              store.problem = warnings.joined(separator: "\n")
-            } label: {
-              Label(
-                tr("Library warnings", "密钥库警告", "金鑰庫警告", "警告", "경고"),
-                systemImage: "exclamationmark.triangle.fill"
-              ).foregroundStyle(.orange)
-            }.buttonStyle(.plain)
-          }
-        }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 18).frame(height: 32)
+        if store.busy || !store.notice.isEmpty || store.inventory?.warnings.isEmpty == false {
+          Divider()
+          HStack {
+            if store.busy {
+              ProgressView().controlSize(.small)
+              Text(tr("Working…", "正在处理…", "處理中…", "処理中…", "처리 중…"))
+            } else if !store.notice.isEmpty {
+              Label(store.notice, systemImage: "checkmark.circle").foregroundStyle(.green)
+            }
+            Spacer()
+            if let warnings = store.inventory?.warnings, !warnings.isEmpty {
+              Button {
+                store.problem = warnings.joined(separator: "\n")
+              } label: {
+                Label(
+                  tr("Library warnings", "密钥库警告", "金鑰庫警告", "警告", "경고"),
+                  systemImage: "exclamationmark.triangle.fill"
+                ).foregroundStyle(.orange)
+              }.buttonStyle(.plain)
+            }
+          }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 18).frame(minHeight: 32)
+        }
       }
       .navigationTitle(store.filter?.title ?? all)
       .searchable(
@@ -140,12 +133,16 @@ struct LibraryView: View {
           store.draft = Draft(provider: store.filter ?? .ssh)
         } label: {
           Label(store.newKey, systemImage: "plus")
-        }.keyboardShortcut("n").disabled(store.inventory == nil)
+        }.keyboardShortcut("n").disabled(store.inventory == nil).buttonStyle(.borderedProminent)
+          .tint(.slateAccent)
       }
     }
     .disabled(store.busy)
     .onAppear { store.refresh() }
     .sheet(isPresented: $services, onDismiss: store.refresh) { ServicesView(store: store) }
+    .sheet(isPresented: $model.importing) { SSHImportView(store: store) }
+    .sheet(item: $model.exporting) { PrivateExportView(key: $0, store: store) }
+    .sheet(item: $model.pending) { KeyConfirmation(action: $0, store: store) }
     .sheet(item: $model.draft) { draft in Generator(store: store, draft: draft) }
     .alert(
       "SecureKeyAgent",
@@ -238,7 +235,7 @@ struct Inspector: View {
                 tr("Copy fingerprint", "复制指纹", "複製指紋", "指紋をコピー", "지문 복사"), systemImage: "doc.on.doc"
               )
               .labelStyle(.iconOnly)
-            }.buttonStyle(.plain)
+            }.buttonStyle(.bordered).help(tr("Copy fingerprint", "复制指纹", "複製指紋", "指紋をコピー", "지문 복사"))
           }
           Text(key.fingerprint).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
@@ -246,32 +243,53 @@ struct Inspector: View {
         if key.provider == .ssh {
           Text(sshSource(key.protection)).foregroundStyle(.secondary)
         }
-        PolicyControl(key: key, apply: store.perform)
+        PolicyControl(key: key, store: store)
         Divider()
-        Button(tr("Export Public Key…", "导出公钥…", "匯出公開金鑰…", "公開鍵を書き出す…", "공개 키 내보내기…")) {
-          store.exportKey(key)
-        }.buttonStyle(.borderedProminent)
+        ViewThatFits(in: .horizontal) {
+          HStack { exportButtons }
+          VStack(alignment: .leading) { exportButtons }
+        }
+        if key.hasPrivateMaterial == false {
+          Text(tr("Public key only", "仅有公钥", "僅有公開金鑰", "公開鍵のみ", "공개 키만 있음")).font(.callout)
+        }
+        if key.hardwareBound {
+          Label(PrivateExportView.unavailable, systemImage: "info.circle").font(.callout)
+        }
         if key.provider == .gpg && key.parent == nil {
           Button(tr("Add Subkey…", "添加子密钥…", "新增子金鑰…", "副鍵を追加…", "하위 키 추가…")) {
             store.draft = Draft(provider: .gpg, parent: key)
-          }.disabled(key.level == "deny")
+          }.buttonStyle(.bordered).disabled(key.level == "deny" || key.hasPrivateMaterial == false)
         }
         if ["named", "enclave"].contains(key.protection) {
           Button(tr("Check Key Pair", "验证密钥对", "驗證金鑰組", "鍵ペアを確認", "키 쌍 확인")) {
-            store.perform(["keys", "check", key.id])
-          }.disabled(key.level == "deny")
+            store.check(key)
+          }.buttonStyle(.bordered).disabled(key.level == "deny")
         }
         if ["enclave", "native"].contains(key.protection) && key.roles.contains("sign") {
           HStack {
             Button(tr("Sign File…", "签署文件…", "簽署檔案…", "ファイルに署名…", "파일 서명…")) {
               store.file(key, sign: true)
-            }.disabled(key.level == "deny")
+            }.buttonStyle(.bordered).disabled(key.level == "deny")
             Button(tr("Verify…", "验签…", "驗證簽章…", "署名を検証…", "서명 확인…")) {
               store.file(key, sign: false)
             }
           }
         }
+        Divider()
+        Button(role: .destructive) {
+          store.confirm(.delete, key: key)
+        } label: {
+          Label(KeyContextMenu.deleteTitle, systemImage: "trash")
+        }.buttonStyle(RemoveKeyButtonStyle())
       }.frame(maxWidth: .infinity, alignment: .leading).padding(26)
     }.frame(maxWidth: .infinity)
   }
+  @ViewBuilder private var exportButtons: some View {
+    Button(tr("Export Public Key…", "导出公钥…", "匯出公開金鑰…", "公開鍵を書き出す…", "공개 키 내보내기…")) {
+      store.exportKey(key)
+    }.buttonStyle(.borderedProminent).tint(.slateAccent).controlSize(.large).fixedSize()
+    Button(PrivateExportView.title) { store.exporting = key }
+      .buttonStyle(.bordered).controlSize(.large).disabled(!key.canExportPrivate).fixedSize()
+  }
+
 }

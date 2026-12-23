@@ -168,6 +168,15 @@ func integration() throws {
     }
     try run(app, args, ok: false)
     try run(app, ["keys", "check", "named:" + name])
+    if kind == "rsa" {
+      try run(app, ["policy", "set", "named", name, "session"])
+      let row = try run(app, ["policy", "list"])
+      guard
+        String(decoding: row, as: UTF8.self).split(separator: "\n").contains(where: {
+          $0.hasPrefix("named " + name + " · ") && $0.hasSuffix("L1 session")
+        })
+      else { throw TestFailure("RSA session policy") }
+    }
     let pub = try run(app, ["keys", "public", "named:" + name])
     try pub.write(to: temp.appendingPathComponent("named.pub"))
     sock = String(decoding: try run(app, ["keys", "socket", name]), as: UTF8.self)
@@ -219,6 +228,43 @@ func integration() throws {
     try run("/usr/bin/ssh-add", ["-T", "named.pub"])
     print("PASS · SSH background service with a named key")
   }
+  let namedItems =
+    try JSONSerialization.jsonObject(with: run(app, ["keys", "list"])) as? [String: Any]
+  guard
+    let named = (namedItems?["keys"] as? [[String: Any]])?.first(where: {
+      $0["id"] as? String == "named:demo-rsa2048"
+    }),
+    let fingerprint = named["fingerprint"] as? String
+  else { throw TestFailure("RSA missing") }
+  let originalRSA = vault.appendingPathComponent("named-ssh/demo-rsa2048/identity")
+  let protectedBytes = try Data(contentsOf: originalRSA)
+  let exportFile = temp.appendingPathComponent("export-test")
+  let plain = ["_export", "plaintext", "named:demo-rsa2048", fingerprint, exportFile.path]
+  try run(app, plain + ["EXPORT PLAINTEXT"], ok: false)  // L3
+  try run(app, ["policy", "set", "named", "demo-rsa2048", "always"])
+  try run(app, plain + ["wrong"], ok: false)
+  guard !fm.fileExists(atPath: exportFile.path) else { throw TestFailure("Unexpected export") }
+  try run(app, plain + ["EXPORT PLAINTEXT"])
+  try run(app, plain + ["EXPORT PLAINTEXT"], ok: false)
+  let checkPublic = try run("/usr/bin/ssh-keygen", ["-y", "-P", "", "-f", exportFile.path])
+  let publicRSA = try run(app, ["keys", "public", "named:demo-rsa2048"])
+  guard
+    checkPublic.split(separator: 32).prefix(2).elementsEqual(
+      publicRSA.split(separator: 32).prefix(2)),
+    try Data(contentsOf: originalRSA) == protectedBytes
+  else { throw TestFailure("RSA export mismatch") }
+  try fm.removeItem(at: exportFile)
+  try run(app, ["_export", "database", "named:demo-rsa2048", fingerprint, "rsa.skalibrary"])
+  print(
+    "PASS · temporary RSA private export, policy, confirmation, no overwrite and original preservation"
+  )
+  try run(app, ["_delete", "named:demo-rsa2048", "wrong"], ok: false)
+  try fm.removeItem(at: allow)
+  try run(app, ["_delete", "named:demo-rsa2048", fingerprint], ok: false)
+  try Data().write(to: allow)
+  try run(app, ["_delete", "named:demo-rsa2048", fingerprint])
+  try run(app, ["keys", "public", "named:demo-rsa2048"], ok: false)
+  print("PASS · RSA L1 and confirmed removal")
   try run(app, ["_service", "prepare", "gpg"])
   let config = vault.appendingPathComponent("gpg/gpg-agent.conf")
   let originalConfig = try Data(contentsOf: config)
@@ -342,6 +388,51 @@ func integration() throws {
     }
     print("PASS · GnuPG RFC 9580/9980")
   }
+  try run(app, ["policy", "reset", "gpg", fprs[0]])
+  try run(app, ["_export", "database", "gpg:" + fprs[1], fprs[1], "selected.skalibrary"])
+  try run(
+    app, ["_export", "plaintext", "gpg:" + fprs[1], fprs[1], "not-created", "EXPORT PLAINTEXT"],
+    ok: false)
+  print("PASS · selected GPG database export")
+  for archive in ["rsa", "selected"] {
+    let home = work.appendingPathComponent(archive)
+    let restoreVault = home.appendingPathComponent("vault")
+    try fm.createDirectory(at: restoreVault, withIntermediateDirectories: true)
+    let restore = home.appendingPathComponent("secure-key-agent")
+    try fm.copyItem(atPath: app, toPath: restore.path)
+    if bundled {
+      for name in ["gpg", "gpg-agent", "named-askpass", "pinentry"] {
+        try fm.copyItem(
+          at: temp.appendingPathComponent(name), to: home.appendingPathComponent(name))
+      }
+    }
+    try Data().write(to: restoreVault.appendingPathComponent("fixture-approved"))
+    try run(restore.path, ["_library", "restore", archive + ".skalibrary"])
+    let restored =
+      try JSONSerialization.jsonObject(with: run(restore.path, ["keys", "list"])) as? [String: Any]
+    guard let list = restored?["keys"] as? [[String: Any]] else {
+      throw TestFailure("No restored keys")
+    }
+    if archive == "rsa" {
+      guard list.count == 1, list[0]["fingerprint"] as? String == fingerprint else {
+        throw TestFailure("RSA archive scope")
+      }
+      try run(restore.path, ["keys", "check", "named:demo-rsa2048"])
+    } else {
+      let privateKeys = list.filter { ($0["hasPrivateMaterial"] as? Bool) == true }
+      guard privateKeys.count == 1, privateKeys[0]["fingerprint"] as? String == fprs[1],
+        try run(restore.path, ["gpg", "--batch", "--no-tty", "--decrypt", "msg.gpg"]) == data
+      else { throw TestFailure("GPG private subkey archive scope") }
+    }
+  }
+  print("PASS · isolated per-key restore, RSA pair verification and GPG subkey decryption")
+  try run(app, ["_delete", "gpg:" + fprs[0], fprs[0]], ok: false)
+  try run(app, ["_delete", "gpg:" + fprs[1], fprs[1]])
+  try run(app, ["keys", "public", "gpg:" + fprs[0]])
+  try run(app, ["keys", "public", "gpg:" + fprs[1]], ok: false)
+  try run(app, ["_delete", "gpg:" + fprs[0], fprs[0]])
+  try run(app, ["keys", "public", "gpg:" + fprs[0]], ok: false)
+  print("PASS · subkey-only and primary removal")
 }
 do { try integration() } catch {
   print("FAIL", error)

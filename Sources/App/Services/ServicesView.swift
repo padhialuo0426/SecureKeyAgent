@@ -70,6 +70,13 @@ struct ServicesView: View {
                 ForEach(choices) { key in Text(key.name + " · " + key.algorithm).tag(key.id) }
               }
               .disabled(states[agent] != .off)
+              if states[agent] == .running {
+                Text(
+                  tr(
+                    "Disable SSH before changing identities.", "切换密钥来源前请先停用 SSH。", "切換金鑰前請先停用 SSH。",
+                    "鍵の切り替え前に SSH を無効にします。", "키를 변경하기 전에 SSH를 비활성화하세요.")
+                ).font(.callout)
+              }
               if !selectedExists {
                 Text(
                   tr(
@@ -87,7 +94,8 @@ struct ServicesView: View {
                 case .off:
                   Button(tr("Enable", "启用", "啟用", "有効にする", "활성화")) {
                     change(agent, enable: true)
-                  }.disabled(agent == .ssh && !selectedExists)
+                  }.buttonStyle(.borderedProminent).tint(.slateAccent).disabled(
+                    agent == .ssh && !selectedExists)
                 case .approval:
                   Button(tr("Open Login Items", "打开登录项设置", "打開登入項目設定", "ログイン項目", "로그인 항목")) {
                     SMAppService.openSystemSettingsLoginItems()
@@ -124,6 +132,7 @@ struct ServicesView: View {
         Button(tr("Done", "完成", "完成", "完了", "완료")) { dismiss() }.keyboardShortcut(.cancelAction)
       }
     }
+    .buttonStyle(.bordered).controlSize(.large)
     .padding(24).frame(width: 540).disabled(busy).interactiveDismissDisabled(busy)
     .onAppear { refresh() }
     .onChange(of: phase) { if phase == .active { refresh() } }

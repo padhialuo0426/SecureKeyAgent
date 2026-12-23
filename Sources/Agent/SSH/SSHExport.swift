@@ -12,6 +12,8 @@ enum SSHExport {
         "Exporting the original SSH private key. Anyone who can read an unprotected copy can use it without macOS approval."
       )
       warn("Key: \(name) · \(record.identity.fingerprint)\nFile: \(destination)")
+      warn("Type EXPORT PLAINTEXT to confirm the private key export")
+      try require(isatty(0) == 1 && isatty(2) == 1 && readLine() == "EXPORT PLAINTEXT", "Canceled")
       try record.withOpenedKey(for: .export(destination)) { bytes in
         try save(UnsafeRawBufferPointer(bytes))
       }

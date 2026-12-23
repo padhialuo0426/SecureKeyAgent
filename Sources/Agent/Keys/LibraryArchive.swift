@@ -4,6 +4,10 @@ import Darwin
 import Foundation
 import Security
 
+#if canImport(KeyModel)
+  import KeyModel
+#endif
+
 /// The archive contains sealed SSH records, device-bound handles and GnuPG files.
 /// Grants, automation jobs, sockets, helper links and application settings never travel.
 enum LibraryArchive {
@@ -95,7 +99,63 @@ enum LibraryArchive {
       records: records, files: files, fingerprints: state.keys.map(\.fingerprint).sorted())
   }
 
-  static func save(_ path: String) throws {
+  // Build a public-only keybox containing one certificate, including the
+  // primary for a selected subkey. No secret key material enters this folder.
+  private static func publicBox(_ key: KeyInfo) throws -> Data {
+    let dir = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try require(mkdir(dir.path, 0o700) == 0, "Cannot prepare public certificate")
+    defer { try? fm.removeItem(at: dir) }
+    let cert = dir.appendingPathComponent("public.asc")
+    try KeyManagerCLI.exported(key).write(to: cert, options: .withoutOverwriting)
+    let options = ManagedGPG.supportsIETF ? ["--allow-9980"] : []
+    try run(
+      GPGTools.path("gpg"),
+      [
+        "--no-options", "--no-autostart", "--homedir", dir.path,
+        "--batch", "--no-tty", "--no-auto-check-trustdb",
+      ] + options + ["--import", cert.path], quiet: true)
+    return try read(dir.appendingPathComponent("pubring.kbx"))
+  }
+
+  private static func single(_ selection: KeyInfo, publicBox: Data?) throws -> Contents {
+    let keys = try KeyManagerCLI.inventory().keys
+    guard
+      let item = keys.first(where: {
+        $0.id == selection.id && $0.fingerprint == selection.fingerprint
+      }),
+      item.canExportPrivate
+    else { throw Failure("Key changed or disabled") }
+    var files = [String: Data]()
+    var records = [SSHRecord]()
+    var fingerprints = [item.fingerprint]
+    var paths = [String]()
+    switch item.protection {
+    case "ssh":
+      let record = try SSHKeychain.read(item.name)
+      try require(record.identity.fingerprint == item.fingerprint, "Identity changed")
+      records = [record]
+      files["ssh-public/" + item.name + ".pub"] = Data((record.identity.line + "\n").utf8)
+    case "named":
+      paths = ["identity", "identity.pub", "envelope"].map { "named-ssh/" + item.name + "/" + $0 }
+    case "local": paths = ["identity", "identity.pub", "SSH.json"]
+    case "gpg":
+      guard let publicBox else { throw Failure("Missing public certificate") }
+      let primary = item.parent ?? item.fingerprint
+      let entry = try GPGKey.resolve(item.fingerprint)
+      paths = ["GPG.json"] + entry.grips.map { "gpg/private-keys-v1.d/" + $0 + ".key" }
+      files["gpg/pubring.kbx"] = publicBox
+      fingerprints = keys.filter {
+        $0.provider == .gpg && ($0.fingerprint == primary || $0.parent == primary)
+      }.map(\.fingerprint).sorted()
+    default: throw Failure("Unsupported private export")
+    }
+    for path in paths {
+      try require(accepted(path), "Invalid library entry")
+      files[path] = try read(vault.appendingPathComponent(path))
+    }
+    return Contents(records: records, files: files, fingerprints: fingerprints)
+  }
+  static func save(_ path: String, selection: KeyInfo? = nil) throws {
     let target = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
     try require(
       !target.path.hasPrefix(vault.resolvingSymlinksInPath().path + "/"),
@@ -105,8 +165,15 @@ enum LibraryArchive {
       let protection = try Envelope.fileProtection()
       let reason = PromptLanguage.current.text(
         "back up this Mac’s keys", "备份本机密钥", "備份本機金鑰", "この Mac の鍵をバックアップ", "이 Mac의 키 백업")
-      let key = try protection.unlockFile(reason: reason + " · " + target.path, binding: context)
-      let contents = try capture()
+      let selectedLabel = selection.map { " · " + $0.name + " · " + $0.fingerprint } ?? ""
+      let key = try protection.unlockFile(
+        reason: reason + selectedLabel + " · " + target.path, binding: context)
+      let box = try selection.flatMap { $0.provider == .gpg ? try publicBox($0) : nil }
+      func snapshot() throws -> Contents {
+        if let selection { return try single(selection, publicBox: box) }
+        return try capture()
+      }
+      let contents = try snapshot()
       let encoder = PropertyListEncoder()
       encoder.outputFormat = .binary
       let bytes = try encoder.encode(contents)
@@ -117,7 +184,7 @@ enum LibraryArchive {
       let archive = try encoder.encode(
         Container(version: 1, protection: protection, encrypted: encrypted))
       try require(
-        archive.count <= maxSize && (try capture()) == contents, "Library changed during backup")
+        archive.count <= maxSize && (try snapshot()) == contents, "Library changed during backup")
       try PolicyStore.check(rules)
       try SSHExport.withDestination(target.path) { _, write in try archive.withUnsafeBytes(write) }
       try require(read(target) == archive, "Backup read-back failed")
@@ -148,7 +215,10 @@ enum LibraryArchive {
   }
 
   private static func install(_ contents: Contents) throws {
-    let present = try fm.contentsOfDirectory(atPath: vault.path)
+    var present = try fm.contentsOfDirectory(atPath: vault.path)
+    #if INTEGRATION_FIXTURE
+      present.removeAll { $0 == "fixture-approved" }
+    #endif
     try require(
       present.allSatisfy { $0.hasSuffix(".lock") || $0 == ".DS_Store" }
         && (try SSHKeychain.names()).isEmpty && (try PolicyStore.load()) == PolicyStore.initial(),
@@ -176,7 +246,17 @@ enum LibraryArchive {
         try SSHKeychain.insert(record)
         added.append(record)
       }
-      try require(capture() == contents, "Restored identities do not match the backup")
+      let restored = try capture()
+      var restoredFiles = restored.files
+      // GnuPG creates a new trust database when listing a selective archive.
+      // Never import unrelated owner-trust decisions or skip checking archived data.
+      if contents.files["gpg/pubring.kbx"] != nil && contents.files["gpg/trustdb.gpg"] == nil {
+        restoredFiles.removeValue(forKey: "gpg/trustdb.gpg")
+        created.append(gpgHome.appendingPathComponent("trustdb.gpg"))
+      }
+      try require(
+        restored.records == contents.records && restored.fingerprints == contents.fingerprints
+          && restoredFiles == contents.files, "Restored identities do not match the backup")
     } catch {
       for record in added where (try? SSHKeychain.read(record.identity.name)) == record {
         SecItemDelete(SSHKeychain.query(record.identity.name) as CFDictionary)

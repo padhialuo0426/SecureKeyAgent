@@ -27,7 +27,7 @@ enum KeyManagerCLI {
       return file
     }
   }
-  static func inventory() throws -> Inventory {
+  static func inventory(live: Bool = false) throws -> Inventory {
     let rules = try PolicyStore.load()
     var keys = [KeyInfo]()
     var warnings = [String]()
@@ -101,6 +101,35 @@ enum KeyManagerCLI {
             policyName: name))
       } catch { warnings.append("Enclave: " + name) }
     }
+    if live {
+      func query(_ gpg: Bool, _ action: String) -> Set<String> {
+        guard fm.fileExists(atPath: TemporaryGrants.path(gpg)),
+          let reply = try? TemporaryGrants.request(gpg, action)
+        else { return [] }
+        return Set(reply.split(separator: "\n").map(String.init))
+      }
+      let served = query(false, "targets")
+      let active = query(false, "list")
+      let gpgRunning = fm.fileExists(atPath: TemporaryGrants.path(true))
+      let gpgActive = query(true, "list")
+      let metadata = gpgActive.isEmpty ? [] : (try? GPGKey.list()) ?? []
+      for i in keys.indices {
+        let key = keys[i]
+        if key.provider == .gpg {
+          keys[i].temporaryAvailable = gpgRunning
+          if let record = metadata.first(where: { $0.fingerprint == key.fingerprint }) {
+            keys[i].temporaryGrant =
+              key.level != "deny" && gpgActive.contains(record.grips.joined(separator: "+"))
+          }
+        } else if key.provider == .ssh {
+          let target =
+            key.protection == "local" ? "local/identity" : key.protection + "/" + key.fingerprint
+          keys[i].temporaryAvailable = served.contains(target)
+          keys[i].temporaryGrant = key.level != "deny" && active.contains(target)
+        }
+        if keys[i].temporaryGrant == true { keys[i].level = "auto" }
+      }
+    }
     return Inventory(
       keys: keys,
       algorithms: [
@@ -129,7 +158,7 @@ enum KeyManagerCLI {
   }
   static func main(_ a: [String]) throws {
     switch a.first {
-    case "list" where a.count == 1: try printJSON(inventory())
+    case "list" where a.count == 1: try printJSON(inventory(live: true))
     case "catalog" where a.count == 1:
       try printJSON(["ssh": Catalog.ssh, "gpg": ManagedGPG.algorithms, "enclave": Catalog.enclave])
     case "public" where a.count == 2:

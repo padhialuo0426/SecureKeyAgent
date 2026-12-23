@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -31,6 +32,7 @@ private final class GPGConnection: @unchecked Sendable {
     guard let authorizedAction = state.permittedAction else {
       throw Failure("Unclassified GPG operation")
     }
+    try require(authorizedAction != .delete, "Deletion cannot request key material")
     let rules = try PolicyStore.load()
     let level = try state.level(rules)
     func checkCaller() throws {
@@ -39,6 +41,22 @@ private final class GPGConnection: @unchecked Sendable {
       if let peer { try require(peer.isCurrent, "GPG caller changed") }
     }
     if let operation = state.operation, peer?.isCurrent == true {
+      if level == .auto {
+        let matches = rules.rules.filter {
+          $0.key.hasPrefix("gpg/") && $0.value.level == .auto && $0.value.grips == operation.grips
+        }
+        guard matches.count == 1, let (name, rule) = matches.first,
+          let stored = rule.signingEnvelope
+        else { throw Failure("GPG grant does not uniquely identify this operation") }
+        let current = try GPGKey.resolve(String(name.dropFirst(4)))
+        try require(current.grips == operation.grips, "GPG identity changed")
+        let key = try ProtectedIdentity.gpg(current)
+        let raw = try Automation.restore(stored, binding: key.binding)
+        let secret = HKDF<SHA256>.deriveKey(
+          inputKeyMaterial: raw, info: Data("TouchBridge/1/GPG".utf8), outputByteCount: 32)
+        try Passphrase.gpg.emitJob(secret, to: output, beforeWrite: checkCaller)
+        return
+      }
       let target = operation.grips.joined(separator: "+")
       if try grants.withGrant(
         target,
@@ -159,7 +177,18 @@ private final class GPGConnection: @unchecked Sendable {
       if events[2].revents != 0 {
         try GPGTools.verifyAgent(p)
         do {
-          try GPGPinentry.respond(listener: callback, backend: p, operation: prompt)
+          try GPGPinentry.respond(
+            listener: callback, backend: p,
+            confirm: { [self] in
+              guard state.permittedAction == .delete, peer?.isCurrent == true,
+                !state.managementGrips.isEmpty
+              else {
+                throw Failure("Unclassified GPG confirmation")
+              }
+              try PolicyConsent.authenticate(
+                GPGRequest.Action.delete.reason + " · "
+                  + state.managementGrips.joined(separator: "+"))
+            }, operation: prompt)
         } catch {
           finish(false)
           warn("GPG authorization denied")

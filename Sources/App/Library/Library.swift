@@ -38,7 +38,19 @@ func policyName(_ level: String) -> String {
   }
 }
 extension Color {
-  static let slateAccent = Color(red: 0.32, green: 0.42, blue: 0.49)
+  static let removalText = Color(
+    nsColor: NSColor(name: nil) { appearance in
+      appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        ? NSColor(srgbRed: 1, green: 0.64, blue: 0.60, alpha: 1)
+        : NSColor(srgbRed: 0.65, green: 0.08, blue: 0.06, alpha: 1)
+    })
+  static let slateAccent = Color(
+    nsColor: NSColor(name: nil) { appearance in
+      let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+      return dark
+        ? NSColor(srgbRed: 0.22, green: 0.47, blue: 0.63, alpha: 1)
+        : NSColor(srgbRed: 0.14, green: 0.40, blue: 0.58, alpha: 1)
+    })
 }
 extension KeyModel.Provider {
   var icon: String {
@@ -82,21 +94,25 @@ enum Backend {
       ? bundle.appendingPathComponent("Contents/Helpers/" + ManagerBuild.helper)
       : bundle.appendingPathComponent("secure-key-agent")
   }
+  static func checkedTool() throws -> URL {
+    let url = tool
+    guard url.resolvingSymlinksInPath().path == url.path
+    else { throw RequestError("Invalid manager helper") }
+    if ManagerBuild.production {
+      var app: SecStaticCode?
+      let flags = SecCSFlags(rawValue: 0)
+      guard Bundle.main.bundleIdentifier == ManagerBuild.identifier,
+        SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, flags, &app) == errSecSuccess,
+        let app,
+        SecStaticCodeCheckValidity(app, SecCSFlags(rawValue: kSecCSCheckNestedCode), nil)
+          == errSecSuccess
+      else { throw RequestError("Cannot verify SecureKeyAgent.app and its helper") }
+    }
+    return url
+  }
   static func call(_ args: [String]) async throws -> Data {
     try await Task.detached(priority: .userInitiated) {
-      let url = tool
-      guard url.resolvingSymlinksInPath().path == url.path
-      else { throw RequestError("Invalid manager helper") }
-      if ManagerBuild.production {
-        var app: SecStaticCode?
-        let flags = SecCSFlags(rawValue: 0)
-        guard Bundle.main.bundleIdentifier == ManagerBuild.identifier,
-          SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, flags, &app) == errSecSuccess,
-          let app,
-          SecStaticCodeCheckValidity(app, SecCSFlags(rawValue: kSecCSCheckNestedCode), nil)
-            == errSecSuccess
-        else { throw RequestError("Cannot verify SecureKeyAgent.app and its helper") }
-      }
+      let url = try checkedTool()
       let process = Process()
       let output = Pipe()
       let errors = Pipe()
@@ -136,6 +152,15 @@ struct Draft: Identifiable {
   var filter: KeyModel.Provider?
   var search = ""
   var draft: Draft?
+  private let hardware = DeviceSessions()
+  var pending: KeyAction?
+  var exporting: KeyInfo?
+  var importing = false
+  func confirm(_ kind: KeyAction.Kind, key: KeyInfo) {
+    guard !busy else { return }
+    selected = key.id
+    pending = KeyAction(kind, key: key, keys: keys)
+  }
   var busy = false
   var problem: String?
   var notice = ""
@@ -166,7 +191,14 @@ struct Draft: Identifiable {
   func update() async throws {
     do {
       let data = try await call(["keys", "list"])
-      inventory = try JSONDecoder().decode(Inventory.self, from: data)
+      var result = try JSONDecoder().decode(Inventory.self, from: data)
+      let temporary = await hardware.active()
+      for i in result.keys.indices
+      where result.keys[i].provider == .enclave && temporary.contains(result.keys[i].fingerprint) {
+        result.keys[i].level = "auto"
+        result.keys[i].temporaryGrant = true
+      }
+      inventory = result
     } catch {
       inventory = nil
       throw error
@@ -203,10 +235,50 @@ struct Draft: Identifiable {
       self.notice = tr("Key created", "密钥已生成", "已產生金鑰", "鍵を作成しました", "키 생성 완료")
     }
   }
+  func lockHardware() {
+    run {
+      await self.hardware.closeAll()
+      try await self.update()
+    }
+  }
+  func useHardware(_ key: KeyInfo, command: [String]) {
+    run {
+      do { try await self.hardware.perform(key, command: command) } catch {
+        try? await self.update()
+        throw error
+      }
+      self.notice = tr("Verified", "验证成功", "驗證成功", "検証済み", "확인됨")
+    }
+  }
+  func confirmAction(_ action: KeyAction, args: [String]) {
+    if action.key.provider == .enclave && action.kind != .delete {
+      run {
+        try await self.hardware.start(action.key, mode: args[4], challenge: args[5])
+        try await self.reloadAfterChange()
+      }
+    } else {
+      perform(args)
+    }
+  }
+  func check(_ key: KeyInfo) {
+    if key.provider == .enclave && key.level == "auto" {
+      useHardware(key, command: ["check"])
+    } else {
+      perform(["keys", "check", key.id])
+    }
+  }
   func perform(_ args: [String]) {
     run {
-      _ = try await self.call(args)
+      do { _ = try await self.call(args) } catch {
+        if args.first == "_delete" { try? await self.update() }
+        throw error
+      }
       try await self.reloadAfterChange()
+      if args.starts(with: ["ssh", "import"]), args.count >= 3 {
+        self.filter = .ssh
+        self.search = ""
+        self.selected = "ssh:" + args[2]
+      }
       self.notice = tr("Completed", "操作成功", "操作成功", "完了しました", "완료됨")
     }
   }
@@ -214,6 +286,15 @@ struct Draft: Identifiable {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(value, forType: .string)
     notice = tr("Copied", "已复制", "已複製", "コピーしました", "복사됨")
+  }
+  func copyPublic(_ key: KeyInfo) {
+    run {
+      let data = try await self.call(["keys", "public", key.id])
+      guard let text = String(data: data, encoding: .utf8), !text.isEmpty else {
+        throw RequestError("Public key is not text")
+      }
+      self.copy(text)
+    }
   }
   func exportKey(_ key: KeyInfo) {
     let panel = NSSavePanel()
@@ -235,6 +316,10 @@ struct Draft: Identifiable {
     panel.message = tr("Detached signature", "独立签名文件", "分離式簽章檔", "分離署名", "분리된 서명")
     if sign { panel.nameFieldStringValue = source.lastPathComponent + ".sig" }
     guard panel.runModal() == .OK, let url = panel.url else { return }
+    if sign && key.provider == .enclave && key.level == "auto" {
+      useHardware(key, command: ["sign", source.path, url.path])
+      return
+    }
     if key.protection == "native" {
       let directory = ManagerBuild.directory(
         home: .homeDirectory, binary: Backend.tool)

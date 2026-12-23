@@ -105,12 +105,12 @@ enum Completion {
         }
         if args[0] == "set", args.count == 3 {
           if args[1] == "job" { return ["auto", "deny"] }
-          return ["local", "native", "named", "enclave"].contains(args[1])
+          return ["native", "enclave"].contains(args[1])
             ? ["always", "deny"] : personal + ["auto"]
         }
         if args[0] == "set", args.count == 4, args[3] == "auto" {
-          return args[1] == "ssh"
-            ? ["temporary", "persistent"] : (args[1] == "gpg" ? ["temporary"] : [])
+          return ["ssh", "gpg", "named", "local"].contains(args[1])
+            ? ["temporary", "persistent"] : []
         }
       }
     case "gpg":

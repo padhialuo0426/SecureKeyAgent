@@ -4,7 +4,7 @@
 
 ## 在隔离环境中运行
 
-构建机需要 Apple 芯片、Xcode 27、Swift 6.4、Python 3，以及位于 `/opt/homebrew` 的 Homebrew GnuPG。Swift 包以 macOS 26 为部署目标。应用实际最低系统版本取决于所有内置组件中要求最高的一项。此次 1.0.0 映像需要 macOS 27。
+构建机需要 Apple 芯片、Xcode 27、Swift 6.4、Python 3，以及位于 `/opt/homebrew` 的 Homebrew GnuPG。Swift 包以 macOS 26 为部署目标。应用实际最低系统版本取决于所有内置组件中要求最高的一项。此次 1.1.0 映像需要 macOS 27。
 
 执行 `make preview`，打开 `.build/SecureKeyAgent Preview.app`，用临时身份测试。开发预览版使用独立的钥匙串服务和 `~/Library/Application Support/SecureKeyAgent Preview`。多个预览副本共用该目录。首次使用后请保持位置不变。预览版不能注册正式登录服务。
 

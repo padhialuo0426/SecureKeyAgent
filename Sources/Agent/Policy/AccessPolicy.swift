@@ -31,7 +31,11 @@ struct AccessPolicy: Codable, Equatable {
     for (target, rule) in rules {
       if rule.level == .auto {
         try require(
-          (target.hasPrefix("ssh/") && rule.signingEnvelope?.sealedSecret != nil)
+          ((target.hasPrefix("ssh/") || target.hasPrefix("named/") || target == "local/identity"
+            || (target.hasPrefix("gpg/") && !rule.grips.isEmpty))
+            && rule.signingEnvelope?.sealedSecret != nil)
+            || ((target.hasPrefix("enclave/") || target == "native/signing")
+              && rule.signingEnvelope == nil && rule.label.hasPrefix("SHA256:"))
             || (target.hasPrefix("job/") && rule.signingEnvelope == nil), "Invalid auto policy")
       } else {
         try require(rule.signingEnvelope == nil, "Unexpected signing envelope")
@@ -41,9 +45,11 @@ struct AccessPolicy: Codable, Equatable {
   func effective(_ target: String) -> AccessLevel {
     if target.hasPrefix("job/") { return rules[target]?.level ?? .deny }
     let level = rules[target]?.level ?? standard
-    if (["native/signing", "local/identity"].contains(target) || target.hasPrefix("enclave/")
-      || target.hasPrefix("named/")) && level.rank < AccessLevel.always.rank
-    {
+    if target.hasPrefix("named/") || target == "local/identity" {
+      // Existing file identities keep their per-use default until explicitly changed.
+      return rules[target]?.level ?? (standard == .deny ? .deny : .always)
+    }
+    if (target == "native/signing" || target.hasPrefix("enclave/")) && level == .session {
       return .always
     }
     return level
@@ -99,7 +105,8 @@ enum PolicyStore {
   static func load() throws -> AccessPolicy {
     #if INTEGRATION_FIXTURE
       guard fm.fileExists(atPath: marker.path) else { return initial() }
-      let data = try PolicyFile.read(marker).0
+      // Fixture policy includes full device-bound envelopes normally held in Keychain.
+      let data = try PolicyFile.read(marker, maximum: 1 << 20).0
     #else
       var args = query
       args[kSecReturnData as String] = true
@@ -212,6 +219,11 @@ enum PolicyStore {
 
 enum PolicyConsent {
   static func approve(_ label: String) throws {
+    try authenticate(
+      PromptLanguage.current.text(
+        "reduce protection for ", "降低保护等级：", "降低保護等級：", "保護レベルを下げる：", "보호 수준 낮추기: ") + label)
+  }
+  static func authenticate(_ reason: String) throws {
     #if INTEGRATION_FIXTURE
       try require(
         fm.fileExists(atPath: vault.appendingPathComponent("fixture-approved").path),
@@ -219,17 +231,21 @@ enum PolicyConsent {
     #else
       let key = try WrappingKey(accessControl: policy())
       let pair = try key.publicKey.encapsulate()
-      let result = try authorize(
-        PromptLanguage.current.text(
-          "reduce protection for ", "降低保护等级：", "降低保護等級：", "保護レベルを下げる：", "보호 수준 낮추기: ") + label
-      ) {
+      let result = try authorize(reason) {
         try WrappingKey(dataRepresentation: key.dataRepresentation, authenticationContext: $0)
           .decapsulate(pair.encapsulated)
       }
       try require(result == pair.sharedSecret, "Policy authorization failed")
     #endif
   }
-  static func warning(_ target: String, persistent: Bool) throws {
+  static func warning(_ target: String, persistent: Bool, desktop: DesktopGrant? = nil) throws {
+    if let desktop {
+      try require(
+        desktop.persistent == persistent && target.contains(desktop.fingerprint),
+        "Key or duration changed")
+      try DesktopGrant.verifyParent(of: getpid())
+      return
+    }
     let language = PromptLanguage.current
     warn("\n⚠️  L0 AUTO · " + target)
     warn(

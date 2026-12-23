@@ -23,3 +23,12 @@ Hybrid encryption combines ML-KEM with an elliptic curve. It does not change the
 Create a Secure Enclave signing key using ML-DSA-65, ML-DSA-87 or P-256. Choose **Sign File**, select the original file, then choose a new location for the detached signature. To verify, select the same key and choose **Verify**, then select the original file and signature.
 
 P-256 agreement and ML-KEM keys provide **Check Key Pair** instead of file signing. Native file signatures use their own format. They cannot be used as SSH identities or OpenPGP certificates.
+
+## Manage entries
+
+Drag the divider between the list and details to adjust their width. Right-click a row to copy the fingerprint, export public material or perform a key-specific operation. The version button opens **About**, with links to GitHub, the full Apache 2.0 license and third-party notices.
+
+- **Import SSH Key**. Stop SSH and open the library backup menu in the toolbar. Select a private OpenSSH file readable only by you and confirm the name. The original stays in place.
+- **Export Private Key**. The default encrypted database retains the protection material for the selected key. A GPG archive includes the public certificate and only the selected private key. See [same-Mac backup](backup.md) for restore requirements. Secure Enclave and FIDO private export is disabled.
+- **Plaintext export** is available for supported software SSH keys only. Type `EXPORT PLAINTEXT`, choose a new offline file and approve separately. Anyone who obtains that file can use it without macOS authentication. For an imported file with its own passphrase, choose encrypted database instead.
+- **Delete Key**. Stop SSH before removing an active identity. Review the fingerprint, enter its last eight characters and authenticate. Deleting a primary key also removes the listed subkeys. Deleting one subkey keeps the primary. Removing a local copy does not revoke a remote public key and may permanently prevent decryption.

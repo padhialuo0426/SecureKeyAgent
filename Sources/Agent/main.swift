@@ -30,6 +30,10 @@ func main(_ args: [String]) throws {
   case "_library" where args.count == 3 && args[1] == "restore": try LibraryArchive.restore(args[2])
   case "_service": try AgentService.main(Array(args.dropFirst()))
   case "keys": try KeyManagerCLI.main(Array(args.dropFirst()))
+  case "_export": try PrivateExport.main(Array(args.dropFirst()))
+  case "_delete": try KeyRemoval.main(Array(args.dropFirst()))
+  case "_device": try HardwareSession.run(Array(args.dropFirst()))
+  case "_grant": try DesktopGrant.apply(Array(args.dropFirst()))
   case "policy": try PolicyCommand.main(Array(args.dropFirst()))
   case "ssh"
   where args.count == 7 && args[1] == "generate" && args[3] == "--algorithm"

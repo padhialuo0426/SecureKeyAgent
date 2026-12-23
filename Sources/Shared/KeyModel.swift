@@ -46,7 +46,27 @@ public struct KeyInfo: Codable, Identifiable, Sendable {
   public var ietfPrimary: Bool { provider == .gpg && parent == nil && formatID == "ietf27" }
   public let expires: Int?
   public let protection: String
-  public let level: String
+  public var level: String
+  public var hasPrivateMaterial: Bool?
+  public var temporaryGrant: Bool?
+  public var temporaryAvailable: Bool?
+  public var supportsSession: Bool {
+    ["ssh", "named", "local", "gpg"].contains(protection)
+  }
+  public var hardwareBound: Bool { provider == .enclave || algorithm.contains("FIDO") }
+  public var canExportPrivate: Bool {
+    !hardwareBound && hasPrivateMaterial != false && level != "deny"
+      && ["ssh", "named", "local", "gpg"].contains(protection)
+  }
+  public var canExportPlaintext: Bool { canExportPrivate && provider == .ssh }
+  public func exportArguments(plain: Bool, confirmation: String, path: String) -> [String]? {
+    guard canExportPrivate, !path.isEmpty else { return nil }
+    if plain {
+      guard canExportPlaintext, confirmation == "EXPORT PLAINTEXT" else { return nil }
+      return ["_export", "plaintext", id, fingerprint, path, confirmation]
+    }
+    return ["_export", "database", id, fingerprint, path]
+  }
   public let policyGroup: String?
   public let policyName: String?
   public init(
@@ -71,7 +91,7 @@ public struct KeyInfo: Codable, Identifiable, Sendable {
   }
 }
 public struct Inventory: Codable, Sendable {
-  public let keys: [KeyInfo]
+  public var keys: [KeyInfo]
   public let algorithms: [String: [Algorithm]]
   public let warnings: [String]
   public let sshMinutes: Int

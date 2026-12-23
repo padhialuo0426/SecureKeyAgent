@@ -30,10 +30,11 @@ enum Help {
         "policy list", "policy default [session|always|deny]", "policy timeout [1|2|5|10|30]",
         "policy set ssh NAME session|always|deny",
         "policy set ssh NAME auto [temporary|persistent]",
-        "policy set gpg FINGERPRINT session|always|deny|auto [temporary]",
+        "policy set gpg FINGERPRINT session|always|deny|auto [temporary|persistent]",
         "policy set job NAME auto|deny", "policy set native signing always|deny",
-        "policy set local identity always|deny",
-        "policy set named|enclave NAME always|deny",
+        "policy set local identity session|always|deny|auto [temporary|persistent]",
+        "policy set named NAME session|always|deny|auto [temporary|persistent]",
+        "policy set enclave NAME always|deny",
         "policy reset ssh|gpg|native|local|named|enclave KEY",
       ])
     if topic == nil || topic == "policy" {
@@ -52,10 +53,10 @@ enum Help {
             "Reject private operations without prompting", "拒绝私钥操作，不弹窗", "拒絕私鑰操作，不顯示提示",
             "秘密鍵の操作を拒否", "개인 키 작업 거부"),
         t(
-          "Personal auto defaults to temporary. Only SSH supports persistent auto. Exports require fresh approval.",
-          "个人密钥 auto 默认临时，仅 SSH 可选持久。导出始终单独验证。", "個人金鑰 auto 預設暫時，僅 SSH 可永久啟用。匯出須另行驗證。",
-          "個人鍵の auto は既定で一時的です。永続化は SSH のみ。書き出しは毎回認証します。",
-          "개인 키 auto는 기본적으로 임시입니다. SSH만 영구 설정할 수 있으며 내보낼 때마다 인증합니다."),
+          "Personal auto defaults to temporary. Exports require fresh approval.",
+          "个人密钥 auto 默认临时。导出始终单独验证。", "個人金鑰 auto 預設暫時。匯出須另行驗證。",
+          "個人鍵の auto は既定で一時的です。書き出しは毎回認証します。",
+          "개인 키 auto는 기본적으로 임시입니다. 내보낼 때마다 인증합니다."),
       ]
     }
     group(
@@ -159,9 +160,9 @@ enum Help {
         )
       case "gpg":
         detail = t(
-          "Use the full fingerprint of each subkey. Persistent auto is unavailable.",
-          "请使用各子密钥完整指纹。GPG 不提供持久 auto。", "請使用各子金鑰完整指紋。GPG 不提供持久 auto。",
-          "副鍵の完全な指紋を指定してください。永続 auto は利用できません。", "각 하위 키의 전체 지문을 사용하세요. 영구 auto는 지원하지 않습니다.")
+          "Use the full fingerprint of each subkey.",
+          "请使用各子密钥完整指纹。", "請使用各子金鑰完整指紋。",
+          "副鍵の完全な指紋を指定してください。", "각 하위 키의 전체 지문을 사용하세요.")
       default: detail = nil
       }
       if let detail { lines += ["", detail] }

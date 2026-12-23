@@ -58,7 +58,10 @@ import Testing
   }
   #expect(
     Completion.options(["policy", "set", "ssh", "demo", "auto"]) == ["temporary", "persistent"])
-  #expect(Completion.options(["policy", "set", "gpg", "fingerprint", "auto"]) == ["temporary"])
+  #expect(
+    Completion.options(["policy", "set", "gpg", "fingerprint", "auto"]) == [
+      "temporary", "persistent",
+    ])
   #expect(!Completion.options(["policy", "default"]).contains("auto"))
   #expect(Completion.options(["policy", "timeout"]) == ["1", "2", "5", "10", "30"])
 }
@@ -106,4 +109,39 @@ import Testing
     #expect(!script.contains("eval ") && !script.contains("policy set"))
   }
   #expect(throws: Failure.self) { try Completion.script("unknown") }
+}
+
+@Test func fileIdentityKeepsExistingDefaultsUntilOptIn() throws {
+  for target in ["named/abc", "local/identity"] {
+    var rules = AccessPolicy()
+    #expect(rules.effective(target) == .always)
+    let initial = rules
+    rules.rules[target] = KeyRule(level: .session, label: "test")
+    #expect(rules.requiresConfirmation(from: initial))
+    #expect(rules.effective(target) == .session)
+    rules.rules[target] = KeyRule(level: .auto, label: "test")
+    #expect(throws: Failure.self) { try rules.validate() }
+    rules.rules[target]?.signingEnvelope = Envelope(
+      key: Data([1]), ct: Data([2]), sealedSecret: Data([3]))
+    try rules.validate()
+    #expect(rules.effective(target) == .auto)
+    rules.retireCapability(target)
+    #expect(rules.effective(target) == .always)
+  }
+  #expect(
+    Completion.options(["policy", "set", "named", "demo"]) == ["session", "always", "deny", "auto"])
+}
+
+@Test func gpgPersistentGrantNeedsExactGrips() throws {
+  var rules = AccessPolicy()
+  let env = Envelope(key: Data([1]), ct: Data([2]), sealedSecret: Data([3]))
+  rules.rules["gpg/primary"] = KeyRule(
+    level: .auto, label: "test", grips: ["a", "b"], signingEnvelope: env)
+  try rules.validate()
+  #expect(rules.gpgLevel(["a", "b"]) == .auto)
+  #expect(rules.gpgLevel(["b", "a"]) == .always)
+  #expect(rules.gpgLevel(["a"]) == .always)
+  #expect(rules.gpgLevel(["c"]) == .session)
+  rules.rules["gpg/blocked"] = KeyRule(level: .deny, label: "other", grips: ["b"])
+  #expect(rules.gpgLevel(["a", "b"]) == .deny)
 }

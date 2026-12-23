@@ -86,7 +86,7 @@ enum GPGPinentry {
     }
   }
 
-  static func request() throws {
+  static func request(confirmation: Bool = false) throws {
     let agent = getppid()
     let name = path(agent)
     // Never provide a generic, unclassified PIN outside a broker transaction.
@@ -96,31 +96,56 @@ enum GPGPinentry {
       TerminalSession.info(agent)?.kp_eproc.e_ppid == broker.pid,
       try broker.identity.matchesCurrentBuild(), broker.alive, getppid() == agent
     else { throw Failure("Untrusted GPG broker") }
-    _ = try transfer(channel.fd, sending: true)
+    try channel.sendPacket(Data([confirmation ? 2 : 1]))
+    if !confirmation { _ = try transfer(channel.fd, sending: true) }
     try require(channel.packet(timeout: 180) == Data([1]), "Approval denied")
   }
   static func respond(
-    listener: AgentSocket, backend: Process, operation: (Int32, () throws -> Void) throws -> Void
+    listener: AgentSocket, backend: Process, confirm: @escaping () throws -> Void,
+    operation: (Int32, () throws -> Void) throws -> Void
   )
     throws
   {
+    try respond(
+      listener: listener, child: backend.processIdentifier,
+      verifyChild: {
+        try require(backend.isRunning, "Agent exited")
+        try GPGTools.verifyAgent(backend)
+      }, confirm: confirm, operation: operation)
+  }
+
+  static func respond(
+    listener: AgentSocket, child: pid_t, verifyChild: @escaping () throws -> Void,
+    confirm: (() throws -> Void)? = nil, operation: (Int32, () throws -> Void) throws -> Void
+  ) throws {
     let channel = try listener.acceptClient()
     guard let peer = SigningPeer(channel) else { throw Failure("Missing pinentry identity") }
-    try require(backend.isRunning, "Agent exited")
-    try validate(peer, childOf: backend.processIdentifier)
+    try verifyChild()
+    try validate(peer, childOf: child)
     var wait = timeval(tv_sec: 3, tv_usec: 0)
     try require(
       setsockopt(
         channel.fd, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout.size(ofValue: wait)))
         == 0, "Cannot bound callback")
+    let kind = try channel.packet(timeout: 3)
+    if kind == Data([2]), let confirm {
+      try validate(peer, childOf: child)
+      try verifyChild()
+      try confirm()
+      try validate(peer, childOf: child)
+      try verifyChild()
+      try channel.sendPacket(Data([1]))
+      return
+    }
+    try require(kind == Data([1]), "Unknown prompt")
     let output = try transfer(channel.fd, sending: false)
     defer { close(output) }
     do {
-      try validate(peer, childOf: backend.processIdentifier)
-      try require(backend.isRunning, "Backend stopped")
+      try validate(peer, childOf: child)
+      try verifyChild()
       try operation(output) {
-        try validate(peer, childOf: backend.processIdentifier)
-        try GPGTools.verifyAgent(backend)
+        try validate(peer, childOf: child)
+        try verifyChild()
         try verifyPipe(output)
       }
       try channel.sendPacket(Data([1]))
