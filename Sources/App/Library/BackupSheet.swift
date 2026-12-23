@@ -150,7 +150,10 @@ struct BackupSheet: View {
           Text(
             tr("Type to confirm", "输入以下内容确认", "輸入以下內容確認", "確認入力", "입력하여 확인") + "  " + challenge
           ).font(.body.monospaced().bold())
-          TextField(challenge, text: $confirmation).autocorrectionDisabled()
+          TextField(
+            tr("Enter confirmation phrase", "在此输入确认文字", "在此輸入確認文字", "確認語句を入力", "확인 문구 입력"),
+            text: $confirmation
+          ).autocorrectionDisabled()
         }
       }
       HStack {
@@ -177,7 +180,14 @@ struct BackupSheet: View {
   }
   private func choose() {
     let panel: NSSavePanel = mode == .save ? NSSavePanel() : NSOpenPanel()
-    if mode == .save { panel.nameFieldStringValue = "SecureKeyAgent.skalibrary" }
+    if mode == .save {
+      panel.nameFieldStringValue = "SecureKeyAgent.skalibrary"
+      panel.message = tr(
+        "Choose a new file name outside the library. Existing files will not be overwritten.",
+        "请在密钥库外选择新的文件名，不会覆盖已有文件。", "請在金鑰庫外選擇新檔名，不會覆寫現有檔案。",
+        "ライブラリ外の新しいファイル名を選択してください。既存のファイルは上書きしません。",
+        "보관함 외부의 새 파일 이름을 선택하세요. 기존 파일은 덮어쓰지 않습니다.")
+    }
     panel.title = mode.name
     guard panel.runModal() == .OK, let url = panel.url else { return }
     store.backup(

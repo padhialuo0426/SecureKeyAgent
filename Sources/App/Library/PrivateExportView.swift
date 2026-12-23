@@ -35,12 +35,14 @@ struct PrivateExportView: View {
             "此檔案無需密碼或系統認證。請離線保管，勿同步或分享。", "パスワードも認証も不要になります。共有せずオフラインで保管してください。",
             "암호와 인증이 필요하지 않습니다. 동기화하거나 공유하지 마세요."))
       }.padding(14).background(Color.red.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.red))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.red) }
       Text(
         tr("Type to confirm", "输入以下内容确认", "輸入以下內容確認", "入力して確認", "확인 문구 입력") + "  EXPORT PLAINTEXT"
       ).font(.body.monospaced().bold())
-      TextField("EXPORT PLAINTEXT", text: $input).autocorrectionDisabled().textFieldStyle(
-        .roundedBorder)
+      TextField(
+        tr("Enter confirmation phrase", "在此输入确认文字", "在此輸入確認文字", "確認語句を入力", "확인 문구 입력"),
+        text: $input
+      ).autocorrectionDisabled().textFieldStyle(.roundedBorder)
       HStack {
         Spacer()
         Button(tr("Cancel", "取消", "取消", "キャンセル", "취소")) { dismiss() }.keyboardShortcut(
@@ -48,6 +50,11 @@ struct PrivateExportView: View {
         Button(tr("Choose destination…", "选择保存位置…", "選擇儲存位置…", "保存先を選択…", "저장 위치 선택…")) {
           let panel = NSSavePanel()
           panel.title = Self.title
+          panel.message = tr(
+            "Choose a new file name outside the library. Existing files will not be overwritten.",
+            "请在密钥库外选择新的文件名，不会覆盖已有文件。", "請在金鑰庫外選擇新檔名，不會覆寫現有檔案。",
+            "ライブラリ外の新しいファイル名を選択してください。既存のファイルは上書きしません。",
+            "보관함 외부의 새 파일 이름을 선택하세요. 기존 파일은 덮어쓰지 않습니다.")
           panel.nameFieldStringValue = key.name
           guard panel.runModal() == .OK, let url = panel.url else { return }
           guard let args = key.exportArguments(plain: true, confirmation: input, path: url.path)

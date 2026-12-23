@@ -50,7 +50,10 @@ struct KeyConfirmation: View {
             + action.challenge
         )
         .font(.body.monospaced().bold())
-        TextField(action.challenge, text: $input).textFieldStyle(.roundedBorder)
+        TextField(
+          tr("Enter confirmation phrase", "在此输入确认文字", "在此輸入確認文字", "確認語句を入力", "확인 문구 입력"),
+          text: $input
+        ).textFieldStyle(.roundedBorder)
           .autocorrectionDisabled().controlSize(.large)
       }
       HStack {

@@ -121,8 +121,10 @@ struct CertificateSheet: View {
           tr("Type to confirm", "输入以下内容确认", "輸入以下內容確認", "入力して確認", "입력하여 확인") + "  "
             + request.challenge
         ).font(.body.monospaced().bold())
-        TextField(request.challenge, text: $input).autocorrectionDisabled().textFieldStyle(
-          .roundedBorder)
+        TextField(
+          tr("Enter confirmation phrase", "在此输入确认文字", "在此輸入確認文字", "確認語句を入力", "확인 문구 입력"),
+          text: $input
+        ).autocorrectionDisabled().textFieldStyle(.roundedBorder)
       }
       HStack {
         Spacer()
@@ -143,6 +145,11 @@ struct CertificateSheet: View {
     if request.operation == .export {
       let panel = NSSavePanel()
       panel.title = request.title
+      panel.message = tr(
+        "Choose a new file name outside the library. Existing files will not be overwritten.",
+        "请在密钥库外选择新的文件名，不会覆盖已有文件。", "請在金鑰庫外選擇新檔名，不會覆寫現有檔案。",
+        "ライブラリ外の新しいファイル名を選択してください。既存のファイルは上書きしません。",
+        "보관함 외부의 새 파일 이름을 선택하세요. 기존 파일은 덮어쓰지 않습니다.")
       panel.nameFieldStringValue = String(request.key.fingerprint.suffix(16)) + "-revocation.asc"
       guard panel.runModal() == .OK, let url = panel.url else { return }
       value = url.path

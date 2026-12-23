@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 set -eu
-umask 077
+umask 022
 app=.build/SecureKeyAgent.app
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 filename="SecureKeyAgent-$version-macOS-arm64.dmg"

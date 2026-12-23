@@ -47,6 +47,39 @@ enum UpdateClient {
     return try Data(contentsOf: file)
   }
 
+  static func download(_ url: URL, to destination: URL, limit: Int) async throws -> (Int, String) {
+    guard GitHubRedirects.allowed(url), limit > 0 else { throw UpdateError.download }
+    let config = URLSessionConfiguration.ephemeral
+    config.httpShouldSetCookies = false
+    config.urlCredentialStorage = nil
+    config.timeoutIntervalForRequest = 30
+    config.timeoutIntervalForResource = 600
+    let session = URLSession(configuration: config, delegate: GitHubRedirects(), delegateQueue: nil)
+    defer { session.invalidateAndCancel() }
+    var request = URLRequest(url: url)
+    request.setValue("SecureKeyAgent-macOS", forHTTPHeaderField: "User-Agent")
+    let (file, response) = try await session.download(for: request)
+    defer { try? FileManager.default.removeItem(at: file) }
+    guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+      GitHubRedirects.allowed(http.url),
+      let count = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+      count > 0, count <= limit
+    else { throw UpdateError.download }
+    let handle = try FileHandle(forReadingFrom: file)
+    defer { try? handle.close() }
+    var hasher = SHA256()
+    var total = 0
+    while let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty {
+      total += chunk.count
+      guard total <= limit else { throw UpdateError.download }
+      hasher.update(data: chunk)
+    }
+    try handle.close()
+    try FileManager.default.moveItem(at: file, to: destination)
+    let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    return (total, digest)
+  }
+
   static func latest(installed: AppVersion) async throws -> UpdatePackage? {
     let response = try await fetch(GitHubRelease.endpoint, limit: 2_000_000)
     let release = try JSONDecoder().decode(GitHubRelease.self, from: response)
@@ -119,11 +152,26 @@ extension UpdatePackage {
     return try unpack(data, in: work, signers: signers)
   }
 
+  func stageDownload(in work: URL, signers: URL) async throws -> URL {
+    try verifySignature(signers: signers)
+    let disk = work.appendingPathComponent("release.dmg")
+    let (count, hash) = try await UpdateClient.download(url, to: disk, limit: size)
+    guard count == size, hash == digest else {
+      try? FileManager.default.removeItem(at: disk)
+      throw UpdateError.download
+    }
+    return try unpackImage(at: disk, in: work)
+  }
+
   func unpack(_ data: Data, in work: URL, signers: URL) throws -> URL {
     try verifySignature(signers: signers)
     try verifyImage(data)
     let disk = work.appendingPathComponent("release.dmg")
     try data.write(to: disk, options: .withoutOverwriting)
+    return try unpackImage(at: disk, in: work)
+  }
+
+  private func unpackImage(at disk: URL, in work: URL) throws -> URL {
     let mount = work.appendingPathComponent("image", isDirectory: true)
     try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: false)
     try UpdateTools.run(

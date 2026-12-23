@@ -100,12 +100,23 @@ enum Backend {
     else { throw RequestError("Invalid manager helper") }
     if ManagerBuild.production {
       var app: SecStaticCode?
+      var running: SecCode?
+      var runningStatic: SecStaticCode?
+      var diskInfo: CFDictionary?
+      var selfInfo: CFDictionary?
       let flags = SecCSFlags(rawValue: 0)
       guard Bundle.main.bundleIdentifier == ManagerBuild.identifier,
         SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, flags, &app) == errSecSuccess,
         let app,
         SecStaticCodeCheckValidity(app, SecCSFlags(rawValue: kSecCSCheckNestedCode), nil)
-          == errSecSuccess
+          == errSecSuccess,
+        SecCodeCopySelf(flags, &running) == errSecSuccess, let running,
+        SecCodeCopyStaticCode(running, flags, &runningStatic) == errSecSuccess, let runningStatic,
+        SecCodeCopySigningInformation(app, flags, &diskInfo) == errSecSuccess,
+        SecCodeCopySigningInformation(runningStatic, flags, &selfInfo) == errSecSuccess,
+        let diskHash = (diskInfo as? [String: Any])?[kSecCodeInfoUnique as String] as? Data,
+        let selfHash = (selfInfo as? [String: Any])?[kSecCodeInfoUnique as String] as? Data,
+        !diskHash.isEmpty, diskHash == selfHash
       else { throw RequestError("Cannot verify SecureKeyAgent.app and its helper") }
     }
     return url
@@ -129,7 +140,10 @@ enum Backend {
       }
       process.standardOutput = output
       process.standardError = errors
-      process.environment = ["PATH": "/usr/bin:/bin:/opt/homebrew/bin", "HOME": NSHomeDirectory()]
+      process.environment = [
+        "PATH": ManagerBuild.production ? "/usr/bin:/bin" : "/usr/bin:/bin:/opt/homebrew/bin",
+        "HOME": NSHomeDirectory(),
+      ]
       if let input, let password {
         // The passphrase is bounded well below the pipe capacity. Close the
         // writer before starting the helper so early rejection cannot SIGPIPE.
@@ -185,7 +199,10 @@ struct Draft: Identifiable {
     _ mode: BackupMode, file: URL, password: String, confirmation: String, portable: Bool,
     selected: KeyInfo?
   ) {
-    run {
+    let status = tr(
+      "Deriving backup key (Argon2id · 2 GiB)…", "正在计算 Argon2id 备份密钥（2 GiB）…",
+      "正在計算 Argon2id 備份金鑰（2 GiB）…", "Argon2id 鍵を導出中（2 GiB）…", "Argon2id 백업 키 계산 중 (2 GiB)…")
+    run(status: status) {
       var args = ["_backup", mode.rawValue, file.path, confirmation]
       if mode == .save {
         args.append(portable ? "portable" : "local")
@@ -208,14 +225,26 @@ struct Draft: Identifiable {
     }
   }
   var certificateReview: CertificateReview?
+  var nextDraft: Draft?
+  var nextCertificateReview: CertificateReview?
   var overview: OverviewTab?
   var inspection: InspectionResult?
+  func presentQueuedSheet() {
+    if let queued = nextDraft {
+      nextDraft = nil
+      draft = queued
+    } else if let queued = nextCertificateReview {
+      nextCertificateReview = nil
+      certificateReview = queued
+    }
+  }
   func confirm(_ kind: KeyAction.Kind, key: KeyInfo) {
     guard !busy else { return }
     selected = key.id
     pending = KeyAction(kind, key: key, keys: keys)
   }
   var busy = false
+  var busyMessage = ""
   var problem: String?
   var notice = ""
   var keys: [KeyInfo] { inventory?.keys ?? [] }
@@ -233,12 +262,16 @@ struct Draft: Identifiable {
   func algorithms(_ provider: KeyModel.Provider) -> [Algorithm] {
     inventory?.algorithms[provider.rawValue] ?? []
   }
-  func run(_ operation: @escaping @MainActor () async throws -> Void) {
+  func run(status: String = "", _ operation: @escaping @MainActor () async throws -> Void) {
     guard !busy else { return }
     busy = true
+    busyMessage = status
     notice = ""
     Task {
-      defer { busy = false }
+      defer {
+        busy = false
+        busyMessage = ""
+      }
       do { try await operation() } catch { problem = error.localizedDescription }
     }
   }
@@ -376,9 +409,9 @@ struct Draft: Identifiable {
     panel.message =
       key.fingerprint + "\n"
       + tr(
-        "Only this public key is included. The server must deploy the KRL. Local access stays unchanged.",
-        "只包含选中的公钥。需由服务器管理员部署 KRL 才会生效，本机策略不变。", "只含此公鑰。伺服器須部署 KRL 才會生效，本機政策不變。",
-        "この公開鍵のみ。サーバーに適用する必要があります。", "선택한 공개 키만 포함됩니다. 서버에 배포해야 적용됩니다.")
+        "Only this public key is included. Choose a new file name. The server must deploy the KRL. Local access stays unchanged.",
+        "只包含选中的公钥，请选择新的文件名。需由服务器管理员部署 KRL 才会生效，本机策略不变。", "只含此公鑰，請選擇新檔名。伺服器須部署 KRL 才會生效，本機政策不變。",
+        "この公開鍵のみ。新しいファイル名を選択してください。サーバーに適用する必要があります。", "선택한 공개 키만 포함됩니다. 새 파일 이름을 선택하세요. 서버에 배포해야 적용됩니다.")
     panel.nameFieldStringValue = key.name + ".krl"
     guard panel.runModal() == .OK, let url = panel.url else { return }
     perform(["_krl", key.id, key.fingerprint, url.path])
@@ -392,7 +425,7 @@ struct Draft: Identifiable {
     guard panel.runModal() == .OK, let url = panel.url else { return }
     run {
       let data = try await self.call(["keys", "public", key.id])
-      try data.write(to: url, options: .withoutOverwriting)
+      try data.write(to: url, options: .atomic)
       self.notice = tr("Public key saved", "公钥已保存", "已儲存公開金鑰", "公開鍵を保存しました", "공개 키 저장됨")
     }
   }

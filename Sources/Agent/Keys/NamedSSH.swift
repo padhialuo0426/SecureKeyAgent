@@ -88,6 +88,11 @@ enum NamedSSH {
     if path == "/usr/bin/ssh-keygen",
       let destination = ProcessInfo.processInfo.environment["SKA_EXPORT_DESTINATION"]
     {
+      try require(
+        !destination.isEmpty
+          && !destination.unicodeScalars.contains(where: {
+            CharacterSet.controlCharacters.contains($0)
+          }), "Invalid export destination")
       let id = try read(name)
       try rules.permit(id.namedTarget)
       prompt = TouchIDPrompt.export(name, id.fingerprint, destination).reason()

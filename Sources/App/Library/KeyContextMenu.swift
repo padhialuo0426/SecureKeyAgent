@@ -46,7 +46,7 @@ struct KeyContextMenu: View {
         store.check(key)
       }.disabled(key.level == "deny" || key.hasPrivateMaterial == false)
     }
-    if key.provider == .enclave && key.roles.contains("sign") {
+    if ["enclave", "native"].contains(key.protection) && key.roles.contains("sign") {
       Button(tr("Sign File…", "签署文件…", "簽署檔案…", "ファイルに署名…", "파일 서명…")) {
         store.file(key, sign: true)
       }.disabled(key.level == "deny" || key.hasPrivateMaterial == false)
@@ -78,7 +78,9 @@ struct RemoveKeyButtonStyle: ButtonStyle {
       .foregroundStyle(enabled ? Color.removalText : Color.secondary)
       .padding(.horizontal, 12).padding(.vertical, 6)
       .background(Color.red.opacity(configuration.isPressed ? 0.18 : 0.06), in: Capsule())
-      .overlay(Capsule().stroke(Color.removalText.opacity(contrast == .increased ? 1 : 0.50)))
+      .overlay {
+        Capsule().strokeBorder(Color.removalText.opacity(contrast == .increased ? 1 : 0.50))
+      }
       .contentShape(Capsule())
   }
 }

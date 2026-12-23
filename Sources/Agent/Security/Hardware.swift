@@ -97,24 +97,26 @@ enum SecureEnclaveSigner {
     let access = try PolicyStore.load()
     try access.permit("native/signing")
     try regular(handle)
-    try require(!fm.fileExists(atPath: output.path), "Refusing to overwrite signature")
-    let data = try Data(contentsOf: input)
+    let data = try readBoundedFile(input)
     let pub = try MLDSA87.PublicKey(rawRepresentation: Data(contentsOf: publicKey))
     let tag = SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
-    let signature = try authorize(TouchIDPrompt.file(data.count, tag).reason()) {
-      let key = try SigningKey(
-        dataRepresentation: Data(contentsOf: handle), authenticationContext: $0)
-      try require(key.publicKey.rawRepresentation == pub.rawRepresentation, "Public key mismatch")
-      return try key.signature(for: data, context: context)
+    try SSHExport.withDestination(output.path) { _, write in
+      let signature = try authorize(TouchIDPrompt.file(data.count, tag).reason()) {
+        let key = try SigningKey(
+          dataRepresentation: Data(contentsOf: handle), authenticationContext: $0)
+        try require(key.publicKey.rawRepresentation == pub.rawRepresentation, "Public key mismatch")
+        return try key.signature(for: data, context: context)
+      }
+      try require(valid(pub, data, signature), "Signature self-check failed")
+      try PolicyStore.check(access)
+      try signature.withUnsafeBytes(write)
     }
-    try require(valid(pub, data, signature), "Signature self-check failed")
-    try PolicyStore.check(access)
-    try signature.write(to: output, options: .withoutOverwriting)
   }
   static func verify(_ pub: URL, _ input: URL, _ signature: URL) throws {
-    let key = try MLDSA87.PublicKey(rawRepresentation: Data(contentsOf: pub))
+    let key = try MLDSA87.PublicKey(rawRepresentation: readBoundedFile(pub, limit: 65536))
     try require(
-      valid(key, Data(contentsOf: input), Data(contentsOf: signature)), "Invalid signature")
+      valid(key, try readBoundedFile(input), try readBoundedFile(signature, limit: 65536)),
+      "Invalid signature")
     out("Verified · ML-DSA-87")
   }
 }

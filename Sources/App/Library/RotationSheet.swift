@@ -41,27 +41,27 @@ struct RotationSheet: View {
   private var primary: KeyInfo? { store.keys.first { $0.fingerprint == old.parent } }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 15) {
-      Label(RotationPlan.title, systemImage: "arrow.triangle.2.circlepath").font(.title2.bold())
-      Text(old.provider.title + " · " + old.name).font(.headline)
-      fingerprint(old)
-      Divider()
-      Text(tr("1. Choose a replacement", "1. 选择替代密钥", "1. 選擇替代金鑰", "1. 新しい鍵を選択", "1. 대체 키 선택"))
-        .font(.headline)
-      HStack {
-        Picker(RotationPlan.title, selection: $selected) {
-          Text(tr("Select a compatible key", "选择用途匹配的密钥", "選擇用途相符的金鑰", "互換性のある鍵", "호환 키 선택")).tag(
-            "")
-          ForEach(candidates) { item in
-            Text(item.name + " · " + item.fingerprint.suffix(12)).tag(item.id)
-          }
-        }.labelsHidden().onChange(of: selected) { resetCheck() }
-        Button(store.newKey, systemImage: "plus") {
-          let draft = Draft(provider: old.provider, parent: primary, rotating: old)
-          dismiss()
-          store.draft = draft
-        }.disabled(old.parent != nil && (primary?.canRotate != true))
-      }
+    ScrollView {
+      VStack(alignment: .leading, spacing: 15) {
+        Label(RotationPlan.title, systemImage: "arrow.triangle.2.circlepath").font(.title2.bold())
+        Text(old.provider.title + " · " + old.name).font(.headline)
+        fingerprint(old)
+        Divider()
+        Text(tr("1. Choose a replacement", "1. 选择替代密钥", "1. 選擇替代金鑰", "1. 新しい鍵を選択", "1. 대체 키 선택"))
+          .font(.headline)
+        HStack {
+          Picker(RotationPlan.title, selection: $selected) {
+            Text(tr("Select a compatible key", "选择用途匹配的密钥", "選擇用途相符的金鑰", "互換性のある鍵", "호환 키 선택")).tag(
+              "")
+            ForEach(candidates) { item in
+              Text(item.name + " · " + item.fingerprint.suffix(12)).tag(item.id)
+            }
+          }.labelsHidden().onChange(of: selected) { resetCheck() }
+          Button(store.newKey, systemImage: "plus") {
+            store.nextDraft = Draft(provider: old.provider, parent: primary, rotating: old)
+            dismiss()
+          }.disabled(old.parent != nil && (primary?.canRotate != true))
+        }
       if let next = replacement {
         fingerprint(next)
         HStack {
@@ -113,7 +113,10 @@ struct RotationSheet: View {
                   "3. 기존 키를 삭제하지 않고 L3으로 변경합니다.")
               ).font(.headline)
               Text(plan.challenge).font(.body.monospaced().bold())
-              TextField(plan.challenge, text: $input).textFieldStyle(.roundedBorder)
+              TextField(
+                tr("Enter confirmation phrase", "在此输入确认文字", "在此輸入確認文字", "確認語句を入力", "확인 문구 입력"),
+                text: $input
+              ).textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
             }
           }
@@ -128,8 +131,8 @@ struct RotationSheet: View {
         if let next = replacement, checked == next.fingerprint, deployed {
           if old.provider == .gpg {
             Button(tr("Review revocation…", "复核吊销…", "檢查撤銷…", "失効の確認…", "폐기 검토…")) {
+              store.nextCertificateReview = CertificateReview(.revoke, key: old, keys: store.keys)
               dismiss()
-              store.certificateReview = CertificateReview(.revoke, key: old, keys: store.keys)
             }.disabled(!CertificateOperation.revoke.available(for: old, in: store.keys))
           } else {
             Button(tr("Retire old key", "停用旧密钥", "停用舊金鑰", "旧鍵を停止", "기존 키 중지"), role: .destructive) {
@@ -141,10 +144,11 @@ struct RotationSheet: View {
           }
         }
       }
+      }.padding(22)
     }.buttonStyle(.bordered).disabled(working || store.busy).interactiveDismissDisabled(
       working || store.busy
     )
-    .frame(width: 540).padding(22)
+    .frame(width: 540).frame(maxHeight: 640)
   }
   private func fingerprint(_ key: KeyInfo) -> some View {
     Text(key.fingerprint).font(.callout.monospaced()).textSelection(.enabled).fixedSize(

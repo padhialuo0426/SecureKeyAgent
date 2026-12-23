@@ -9,7 +9,7 @@ import SwiftUI
     Window("SecureKeyAgent", id: "library") {
       LibraryAccess().frame(minWidth: 860, minHeight: 555)
         .disabled(updates.busy)
-        .onChange(of: updates.showWindow) {
+        .onChange(of: updates.showWindow, initial: true) {
           if updates.showWindow {
             openWindow(id: "updates")
             updates.showWindow = false
@@ -18,7 +18,7 @@ import SwiftUI
         .onAppear {
           updates.start()
           NSApp.setActivationPolicy(.regular)
-          NSApp.activate(ignoringOtherApps: true)
+          NSApp.activate()
         }
     }.defaultSize(width: 1010, height: 680)
       .commands { AboutCommands() }
@@ -44,6 +44,7 @@ struct Emblem: View {
 struct LibraryView: View {
   @ViewState private var store = Library()
   @ViewState private var services = false
+  @ViewState private var sidebarSelection = "all"
   var all: String { tr("All Keys", "所有密钥", "所有金鑰", "すべての鍵", "모든 키") }
   @Environment(\.openWindow) private var openWindow
   @ViewState private var hoveringVersion = false
@@ -51,15 +52,7 @@ struct LibraryView: View {
     @Bindable var model = store
     NavigationSplitView {
       VStack(spacing: 0) {
-        List(
-          selection: Binding(
-            get: { store.filter?.rawValue ?? "all" },
-            set: {
-              store.filter = KeyModel.Provider(rawValue: $0)
-              store.selected = nil
-              store.search = ""
-            })
-        ) {
+        List(selection: $sidebarSelection) {
           Label(all, systemImage: "key.fill").badge(store.keys.count).tag("all")
           Section(tr("Libraries", "密钥库", "金鑰庫", "ライブラリ", "라이브러리")) {
             ForEach(KeyModel.Provider.allCases) { p in
@@ -78,6 +71,17 @@ struct LibraryView: View {
             }
           }
         }.listStyle(.sidebar)
+          .onChange(of: sidebarSelection) {
+            let next = KeyModel.Provider(rawValue: sidebarSelection)
+            guard store.filter != next else { return }
+            store.filter = next
+            store.selected = nil
+            store.search = ""
+          }
+          .onChange(of: store.filter) {
+            let expected = store.filter?.rawValue ?? "all"
+            if sidebarSelection != expected { sidebarSelection = expected }
+          }
         Button("SecureKeyAgent " + AboutView.release) { openWindow(id: "about") }
           .buttonStyle(.plain).foregroundStyle(.primary)
           .padding(.horizontal, 9).padding(.vertical, 6)
@@ -111,7 +115,9 @@ struct LibraryView: View {
           HStack {
             if store.busy {
               ProgressView().controlSize(.small)
-              Text(tr("Working…", "正在处理…", "處理中…", "処理中…", "처리 중…"))
+              Text(
+                store.busyMessage.isEmpty
+                  ? tr("Working…", "正在处理…", "處理中…", "処理中…", "처리 중…") : store.busyMessage)
             } else if !store.notice.isEmpty {
               Label(store.notice, systemImage: "checkmark.circle").foregroundStyle(.green)
             }
@@ -169,7 +175,9 @@ struct LibraryView: View {
     .onChange(of: UpdateCenter.shared.restoring) {
       if !UpdateCenter.shared.restoring { store.refresh() }
     }
-    .sheet(item: $model.rotation) { RotationSheet(plan: $0, store: store) }
+    .sheet(item: $model.rotation, onDismiss: store.presentQueuedSheet) {
+      RotationSheet(plan: $0, store: store)
+    }
     .sheet(isPresented: $model.showBackup) { BackupSheet(store: store) }
     .sheet(isPresented: $model.activity) { ActivityView(store: store) }
     .sheet(item: $model.certificateReview) { CertificateSheet(request: $0, store: store) }
@@ -223,7 +231,7 @@ struct LibraryView: View {
               Spacer()
               Image(systemName: "chevron.right").foregroundStyle(.tertiary)
             }.padding(16).background(.background, in: RoundedRectangle(cornerRadius: 15))
-              .overlay(RoundedRectangle(cornerRadius: 15).stroke(.quaternary))
+              .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.quaternary) }
               .contentShape(.rect)
           }.buttonStyle(.plain).disabled(!available)
         }
@@ -310,16 +318,16 @@ struct Inspector: View {
         if ["named", "enclave"].contains(key.protection) {
           Button(tr("Check Key Pair", "验证密钥对", "驗證金鑰組", "鍵ペアを確認", "키 쌍 확인")) {
             store.check(key)
-          }.buttonStyle(.bordered).disabled(key.level == "deny")
+          }.buttonStyle(.bordered).disabled(key.level == "deny" || key.hasPrivateMaterial == false)
         }
         if ["enclave", "native"].contains(key.protection) && key.roles.contains("sign") {
           HStack {
             Button(tr("Sign File…", "签署文件…", "簽署檔案…", "ファイルに署名…", "파일 서명…")) {
               store.file(key, sign: true)
-            }.buttonStyle(.bordered).disabled(key.level == "deny")
+            }.buttonStyle(.bordered).disabled(key.level == "deny" || key.hasPrivateMaterial == false)
             Button(tr("Verify…", "验签…", "驗證簽章…", "署名を検証…", "서명 확인…")) {
               store.file(key, sign: false)
-            }
+            }.buttonStyle(.bordered)
           }
         }
         Divider()

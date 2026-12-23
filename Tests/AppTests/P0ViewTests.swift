@@ -49,3 +49,22 @@ import Testing
     #expect(!key.portableSoftware)
   }
 }
+
+@MainActor @Test func queuedSheetAfterRotationPresentsOnDismiss() {
+  let store = Library()
+  let old = KeyInfo("ssh:old", .ssh, "old", "Ed25519", "FP1", ["sign"], "ssh", "session")
+  let draft = Draft(provider: .ssh, rotating: old)
+  store.nextDraft = draft
+  #expect(store.draft == nil)
+  store.presentQueuedSheet()
+  #expect(store.draft?.id == draft.id)
+  #expect(store.nextDraft == nil)
+}
+
+@Test func chineseLanguageFallbackRespectsExplicitScriptAndRegion() {
+  #expect(ManagerLanguage.resolve(["zh-Hans-TW"]) == .simplified)
+  #expect(ManagerLanguage.resolve(["zh-Hant-CN"]) == .traditional)
+  #expect(ManagerLanguage.resolve(["zh-TW"]) == .traditional)
+  #expect(ManagerLanguage.resolve(["zh-HK"]) == .traditional)
+  #expect(ManagerLanguage.resolve(["zh-CN"]) == .simplified)
+}

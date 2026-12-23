@@ -20,6 +20,14 @@ ditto "$mount/SecureKeyAgent.app" "$app"
 hdiutil detach "$mount"
 attached=false
 codesign --verify --strict --deep "$app"
+for dir in "$app" "$app/Contents" "$app/Contents/Resources" "$app/Contents/MacOS" "$app/Contents/Helpers"; do
+  mode=$(stat -f '%Lp' "$dir")
+  case "$mode" in *5|*7) ;; *) echo "Bundle directory not world-traversable ($mode): $dir" >&2; exit 1 ;; esac
+done
+for file in "$app/Contents/Info.plist" "$app/Contents/Resources/Assets.car" "$app/Contents/Resources/Keys.icns"; do
+  mode=$(stat -f '%Lp' "$file")
+  case "$mode" in *4|*5|*6|*7) ;; *) echo "Bundle metadata/icon not world-readable ($mode): $file" >&2; exit 1 ;; esac
+done
 cmp LICENSE "$app/Contents/Resources/LICENSE.txt"
 cmp Sources/ThirdParty/Argon2/LICENSE "$app/Contents/Resources/Argon2-LICENSE.txt"
 cmp NOTICE "$app/Contents/Resources/NOTICE.txt"

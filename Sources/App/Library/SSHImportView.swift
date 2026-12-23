@@ -32,6 +32,7 @@ struct SSHImportView: View {
       if let file { Text(file.path).font(.callout).textSelection(.enabled) }
       TextField(tr("Name", "名称", "名稱", "名前", "이름"), text: $name).textFieldStyle(.roundedBorder)
       Text("a–z   0–9   _   -     ·     1–48").font(.callout)
+        .foregroundStyle(!name.isEmpty && !valid ? Color.orange : Color.secondary)
       HStack {
         Spacer()
         Button(tr("Cancel", "取消", "取消", "キャンセル", "취소")) { dismiss() }.keyboardShortcut(

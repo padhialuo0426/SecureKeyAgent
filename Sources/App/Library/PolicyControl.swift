@@ -131,10 +131,10 @@ private struct UnattendedMenuStyle: ButtonStyle {
     .foregroundStyle(enabled ? gold : Color.secondary)
     .padding(.horizontal, 12).padding(.vertical, 6)
     .background(enabled ? fill : Color.secondary.opacity(0.12), in: Capsule())
-    .overlay(
+    .overlay {
       Capsule().strokeBorder(
         gold.opacity(contrast == .increased || configuration.isPressed ? 1 : 0.45))
-    )
+    }
     .scaleEffect(configuration.isPressed ? 0.98 : 1)
     .contentShape(Capsule())
   }

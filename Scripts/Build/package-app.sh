@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 set -eu
-umask 077
+umask 022
 minimum=26.0
 timestamp=--timestamp=none
 if [ "$1" != - ]; then timestamp=--timestamp; fi
@@ -24,13 +24,14 @@ case "${2:-}" in
   *) echo "Choose manager or preview" >&2; exit 2 ;;
 esac
 app=".build/$name.app"
+rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 install -m 644 LICENSE "$app/Contents/Resources/LICENSE.txt"
 install -m 644 Sources/ThirdParty/Argon2/LICENSE "$app/Contents/Resources/Argon2-LICENSE.txt"
 install -m 644 NOTICE "$app/Contents/Resources/NOTICE.txt"
-install -m 700 "$bin/KeyManager" "$app/Contents/MacOS/KeyManager"
+install -m 755 "$bin/KeyManager" "$app/Contents/MacOS/KeyManager"
 target="$app/Contents/Helpers/$helper"
-install -m 700 "$bin/SecureKeyAgent" "$target"
+install -m 755 "$bin/SecureKeyAgent" "$target"
 # Keep local source and object paths out of distributed Mach-O debug maps.
 # SwiftPM retains the unstripped products for local debugging.
 /usr/bin/strip -S "$app/Contents/MacOS/KeyManager" "$target"
@@ -55,8 +56,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>KeyManager</string>
 <key>CFBundleName</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$identifier</string>
-<key>CFBundleVersion</key><string>12</string>
-<key>CFBundleShortVersionString</key><string>1.3.0</string>
+<key>CFBundleVersion</key><string>13</string>
+<key>CFBundleShortVersionString</key><string>1.3.1</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Keys</string>
 <key>CFBundleIconName</key><string>Keys</string>
@@ -76,6 +77,8 @@ PLIST
 )
 test -s "$app/Contents/Resources/Keys.icns"
 test -s "$app/Contents/Resources/Assets.car"
+# Ensure LaunchServices, Spotlight and iconservicesd (_iconservices) can read the bundle and icons.
+chmod -R u+rwX,go+rX,go-w "$app"
 codesign --force --options runtime "$timestamp" --sign "$1" "$app"
 codesign --verify --deep --strict "$app"
 test "$("$target" vault-path)" = "$expected"

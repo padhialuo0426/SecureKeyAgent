@@ -174,7 +174,7 @@ final class UpdateCenter {
     } else {
       defaults.set(enabled.map(\.rawValue), forKey: journalKey)
     }
-    return defaults.synchronize()
+    return true
   }
 
   private func recoverOnLaunch() async {
@@ -277,7 +277,7 @@ final class UpdateCenter {
         }
       }
       let trusted = try signers
-      let candidate = try await package.stage(in: work, signers: trusted)
+      let candidate = try await package.stageDownload(in: work, signers: trusted)
       try ensureIdle()
       let enabled = await ServiceRecovery.enabled(services)
       guard remember(enabled) else {

@@ -68,7 +68,7 @@ let sshPublic = identity.appendingPathExtension("pub")
 #endif
 let binaryDir = "/opt/homebrew/bin/"
 let childEnv = [
-  "PATH": "/usr/bin:/bin:/opt/homebrew/bin",
+  "PATH": ManagerBuild.production ? "/usr/bin:/bin" : "/usr/bin:/bin:/opt/homebrew/bin",
   "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8",
   "GNUPGHOME": gpgHome.path,
   "SSH_ASKPASS": (bundledTools ?? vault).appendingPathComponent("askpass").path,
@@ -87,6 +87,29 @@ func regular(_ url: URL) throws {
   try require(
     lstat(url.path, &s) == 0 && (s.st_mode & S_IFMT) == S_IFREG && s.st_uid == getuid()
       && s.st_mode & 0o077 == 0, "Missing or unsafe file: \(url.lastPathComponent)")
+}
+func readBoundedFile(_ url: URL, limit: Int = 256 * 1024 * 1024) throws -> Data {
+  let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+  try require(fd >= 0, "Cannot open file: \(url.lastPathComponent)")
+  defer { close(fd) }
+  var s = stat()
+  try require(
+    fstat(fd, &s) == 0 && (s.st_mode & S_IFMT) == S_IFREG && s.st_size >= 0
+      && s.st_size <= Int64(limit),
+    "Expected a regular file up to \(limit / (1024 * 1024)) MiB")
+  let count = Int(s.st_size)
+  if count == 0 { return Data() }
+  var data = Data(count: count)
+  try data.withUnsafeMutableBytes { buffer in
+    var offset = 0
+    while offset < count {
+      let n = read(fd, buffer.baseAddress!.advanced(by: offset), count - offset)
+      if n < 0 && errno == EINTR { continue }
+      try require(n > 0, "File changed or read failed")
+      offset += n
+    }
+  }
+  return data
 }
 func helper(_ name: String) throws -> URL {
   if bundledTools != nil {

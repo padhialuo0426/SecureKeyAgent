@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
+import CoreServices
 import Darwin
 import Foundation
 import KeyModel
@@ -29,10 +30,14 @@ enum UpdateInstaller {
     async throws
   {
     try exchange(current, candidate)
+    _ = LSRegisterURL(current as CFURL, true)
     do {
       try await launch(current)
     } catch {
-      do { try exchange(current, candidate) } catch { throw UpdateError.rollback(candidate.path) }
+      do {
+        try exchange(current, candidate)
+        _ = LSRegisterURL(current as CFURL, true)
+      } catch { throw UpdateError.rollback(candidate.path) }
       throw UpdateError.launch
     }
   }

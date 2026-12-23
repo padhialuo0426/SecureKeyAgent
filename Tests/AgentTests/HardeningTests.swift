@@ -140,3 +140,16 @@ import Testing
   #expect(state.permittedAction == nil)
   #expect(try state.reply(Data("ERR 1".utf8)) == false)
 }
+
+@Test func boundedFileReadRejectsSymlinksAndOversizedInput() throws {
+  let dir = URL.temporaryDirectory.appendingPathComponent("ska-file-" + UUID().uuidString)
+  try secureDirectory(dir)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let file = dir.appendingPathComponent("sample")
+  try Data("hello".utf8).write(to: file)
+  #expect(try readBoundedFile(file, limit: 16) == Data("hello".utf8))
+  #expect(throws: Failure.self) { _ = try readBoundedFile(file, limit: 4) }
+  let link = dir.appendingPathComponent("link")
+  try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+  #expect(throws: Failure.self) { _ = try readBoundedFile(link, limit: 16) }
+}

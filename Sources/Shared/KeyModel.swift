@@ -98,7 +98,7 @@ public struct KeyInfo: Codable, Identifiable, Sendable {
     self.formatID = formatID
   }
 }
-public struct AccessSession: Codable, Sendable, Equatable {
+public struct AccessSession: Codable, Sendable, Equatable, Hashable {
   public let purpose: String
   public let expires: Date
   public init(purpose: String, expires: Date) {
@@ -201,7 +201,12 @@ public enum ManagerLanguage: CaseIterable, Sendable {
       case "en": return .en
       case "ja": return .ja
       case "ko": return .ko
-      case "zh": return language.script?.identifier == "Hant" ? .traditional : .simplified
+      case "zh":
+        if let script = language.script?.identifier {
+          return script == "Hant" ? .traditional : .simplified
+        }
+        return ["TW", "HK", "MO"].contains(language.region?.identifier ?? "")
+          ? .traditional : .simplified
       default: continue
       }
     }

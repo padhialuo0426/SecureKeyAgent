@@ -205,7 +205,7 @@ struct LibraryOverview: View {
         }
       }
     }
-    ForEach(Array(sessions.enumerated()), id: \.offset) { _, entry in
+    ForEach(sessions, id: \.self) { entry in
       let operation =
         entry.purpose == "decrypt" ? tr("Decryption", "解密", "解密", "復号", "복호화") : roleName("sign")
       Text(

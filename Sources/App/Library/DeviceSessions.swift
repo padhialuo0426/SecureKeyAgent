@@ -19,7 +19,7 @@ actor DeviceSessions {
       child.environment = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin"]
       child.standardInput = input
       child.standardOutput = output
-      child.standardError = output
+      child.standardError = FileHandle.nullDevice
       try child.run()
       try receive()
     }

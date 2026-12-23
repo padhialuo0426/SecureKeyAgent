@@ -2,11 +2,11 @@
 import SwiftUI
 
 struct KeyBrowser: View {
-  let store: Library
+  @Bindable var store: Library
 
   var body: some View {
     HSplitView {
-      List(selection: Binding(get: { store.current?.id }, set: { store.selected = $0 })) {
+      List(selection: $store.selected) {
         ForEach(store.visible) { k in
           HStack(spacing: 10) {
             Emblem(provider: k.provider, size: 32)
@@ -26,6 +26,11 @@ struct KeyBrowser: View {
             .contextMenu { KeyContextMenu(key: k, store: store) }
         }
       }.listStyle(.inset).frame(minWidth: 190, idealWidth: 265, maxWidth: .infinity)
+        .onChange(of: store.visible.map(\.id), initial: true) {
+          if let current = store.current, store.selected != current.id {
+            store.selected = current.id
+          }
+        }
       // Keep the split pane stable. Only the inspector resets when the selection changes.
       VStack(spacing: 0) {
         if let key = store.current { Inspector(store: store, key: key).id(key.id) }

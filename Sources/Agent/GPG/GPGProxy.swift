@@ -41,6 +41,9 @@ private final class GPGConnection: @unchecked Sendable {
       throw Failure("Unclassified GPG operation")
     }
     try require(authorizedAction != .delete, "Deletion cannot request key material")
+    guard let peer, peer.isCurrent else {
+      throw Failure("Untrusted GPG client")
+    }
     let rules = try PolicyStore.load()
     let level = try state.level(rules)
     if let operation = state.operation, operation.purpose == .sign {
@@ -52,9 +55,13 @@ private final class GPGConnection: @unchecked Sendable {
     func checkCaller() throws {
       try validate()
       try PolicyStore.check(rules)
-      if let peer { try require(peer.isCurrent, "GPG caller changed") }
+      try require(peer.isCurrent, "GPG caller changed")
     }
-    if let operation = state.operation, peer?.isCurrent == true {
+    let grips = state.operation?.grips ?? state.managementGrips
+    let keySummary = grips.map { String($0.prefix(10)) }.joined(separator: "+")
+    let promptBase =
+      keySummary.isEmpty ? authorizedAction.reason : "\(authorizedAction.reason) · \(keySummary)"
+    if let operation = state.operation {
       if level == .auto {
         let matches = rules.rules.filter {
           $0.key.hasPrefix("gpg/") && $0.value.level == .auto && $0.value.grips == operation.grips
@@ -76,7 +83,7 @@ private final class GPGConnection: @unchecked Sendable {
         target,
         { approval -> Bool in
           try Passphrase.gpg.emit(
-            to: output, approval: approval, reason: authorizedAction.reason,
+            to: output, approval: approval, reason: promptBase,
             beforeWrite: checkCaller)
           return true
         }) == true
@@ -84,8 +91,8 @@ private final class GPGConnection: @unchecked Sendable {
         return
       }
     }
-    guard level == .session, let operation = state.operation, let session = peer?.session else {
-      try Passphrase.gpg.emit(to: output, reason: authorizedAction.reason, beforeWrite: checkCaller)
+    guard level == .session, let operation = state.operation, let session = peer.session else {
+      try Passphrase.gpg.emit(to: output, reason: promptBase, beforeWrite: checkCaller)
       return
     }
     let scope = GPGScope(terminal: session, operation: operation)
@@ -93,10 +100,8 @@ private final class GPGConnection: @unchecked Sendable {
       finish(false)
       if let auth = approvals.take(scope) { pending = (scope, auth) }
     }
-    let action = authorizedAction.reason
-    let key = operation.grips.map { String($0.prefix(10)) }.joined(separator: "+")
     let duration = pending.map { " · \($0.1.window.minutes) min" } ?? ""
-    let reason = "\(action) · \(key) · SID \(session.sid)\(duration)"
+    let reason = "\(promptBase) · SID \(session.sid)\(duration)"
     do {
       try Passphrase.gpg.emit(to: output, approval: pending?.1, reason: reason) {
         try checkCaller()

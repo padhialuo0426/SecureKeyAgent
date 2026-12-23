@@ -220,15 +220,16 @@ enum KeyManagerCLI {
       out("OK")
     case "sign" where a.count == 4, "verify" where a.count == 4:
       let item = try EnclaveKey.read(a[1])
-      let input = try Data(contentsOf: URL(fileURLWithPath: a[2]))
+      let input = try readBoundedFile(URL(fileURLWithPath: a[2]))
       let output = URL(fileURLWithPath: a[3])
       if a[0] == "sign" {
-        try require(!fm.fileExists(atPath: output.path), "Refusing to overwrite")
-        let sig = try item.approved(file: input) { try item.sign(input, ctx: $0) }
-        try item.verify(sig, message: input)
-        try sig.write(to: output, options: .withoutOverwriting)
+        try SSHExport.withDestination(output.path) { _, write in
+          let sig = try item.approved(file: input) { try item.sign(input, ctx: $0) }
+          try item.verify(sig, message: input)
+          try sig.withUnsafeBytes(write)
+        }
       } else {
-        try item.verify(Data(contentsOf: output), message: input)
+        try item.verify(try readBoundedFile(output, limit: 65536), message: input)
       }
       out("OK")
     default: throw Failure(Help.render("keys"))

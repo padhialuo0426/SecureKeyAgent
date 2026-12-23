@@ -171,6 +171,11 @@ struct ServicesView: View {
     .padding(24).frame(width: 540).disabled(busy).interactiveDismissDisabled(busy)
     .onAppear { refresh() }
     .onChange(of: phase) { if phase == .active { refresh() } }
+    .task(id: copied) {
+      guard copied else { return }
+      try? await Task.sleep(for: .seconds(2))
+      if !Task.isCancelled { copied = false }
+    }
     .alert(
       "SecureKeyAgent",
       isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })

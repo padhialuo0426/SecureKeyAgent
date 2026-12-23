@@ -227,13 +227,23 @@ enum BackupArchive {
     try require(
       fstat(STDIN_FILENO, &statInfo) == 0 && (statInfo.st_mode & S_IFMT) == S_IFIFO,
       "Use a private password pipe")
-    var password = Data()
-    defer { password.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
-    while password.count <= 1024,
-      let bytes = try FileHandle.standardInput.read(upToCount: 1025 - password.count),
-      !bytes.isEmpty
-    { password.append(bytes) }
-    try require((16...1024).contains(password.count), "Choose a longer recovery password")
+    try LockedMemory.withBytes(count: 1025) { buffer in
+      var length = 0
+      while length < 1025 {
+        let n = Darwin.read(STDIN_FILENO, buffer.baseAddress!.advanced(by: length), 1025 - length)
+        if n < 0 && errno == EINTR { continue }
+        try require(n >= 0, "Cannot read recovery password")
+        if n == 0 { break }
+        length += n
+      }
+      try require((16...1024).contains(length), "Choose a longer recovery password")
+      let password = Data(
+        bytesNoCopy: buffer.baseAddress!, count: length, deallocator: .none)
+      try runBackup(args, password: password, portable: portable)
+    }
+  }
+
+  private static func runBackup(_ args: [String], password: Data, portable: Bool) throws {
     let url = URL(fileURLWithPath: args[1]).standardizedFileURL
     let folder = url.deletingLastPathComponent().resolvingSymlinksInPath().path
     let base = vault.resolvingSymlinksInPath().path

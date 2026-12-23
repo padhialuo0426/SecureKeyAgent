@@ -81,15 +81,15 @@ enum HardwareSession {
         try key.check(ctx: ctx)
       } else if command.count == 3, command[0] == "sign" {
         try ActivityLog.track(.deviceSign, key: fingerprint) {
-          let input = try Data(contentsOf: URL(fileURLWithPath: command[1]))
-          let output = URL(fileURLWithPath: command[2])
-          try require(!fm.fileExists(atPath: output.path), "Refusing to overwrite signature")
-          ctx.localizedReason = TouchIDPrompt.file(input.count, KeyManagerCLI.fingerprint(input))
-            .reason()
-          let sig = try key.sign(input, ctx: ctx)
-          try key.verify(sig, message: input)
-          try validate()
-          try sig.write(to: output, options: .withoutOverwriting)
+          let input = try readBoundedFile(URL(fileURLWithPath: command[1]))
+          try SSHExport.withDestination(command[2]) { _, write in
+            ctx.localizedReason = TouchIDPrompt.file(input.count, KeyManagerCLI.fingerprint(input))
+              .reason()
+            let sig = try key.sign(input, ctx: ctx)
+            try key.verify(sig, message: input)
+            try validate()
+            try sig.withUnsafeBytes(write)
+          }
         }
       } else if command != ["status"] {
         throw Failure("Unknown hardware operation")

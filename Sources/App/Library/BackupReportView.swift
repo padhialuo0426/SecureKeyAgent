@@ -68,18 +68,10 @@ struct BackupReportView: View {
       }
     }.frame(width: 610, height: 445).padding(22)
   }
-  private struct FingerprintRow: Identifiable {
-    let id: String
-    let value: String
-  }
-
   private func entries(_ name: String, _ values: [String]) -> some View {
     Section(name + " · " + String(values.count)) {
-      ForEach(
-        values.enumerated().map { FingerprintRow(id: name + String($0.offset), value: $0.element) }
-      ) { row in
-        Text(verbatim: row.value).font(.system(.callout, design: .monospaced)).textSelection(
-          .enabled)
+      ForEach(values, id: \.self) { value in
+        Text(verbatim: value).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
       }
     }
   }

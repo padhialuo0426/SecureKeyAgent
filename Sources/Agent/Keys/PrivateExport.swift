@@ -50,14 +50,14 @@ enum PrivateExport {
       let original =
         try local ? identity : NamedSSH.directory(key.name).appendingPathComponent("identity")
       try SSHAgent.encrypted(original)
-      // The system key editor operates on a private copy on the chosen volume only.
-      // Never change the library key or supply its unlock secret as a command argument.
-      let scratch = folder.appendingPathComponent(".ska-" + UUID().uuidString, isDirectory: true)
+      // Decrypt a temporary copy inside the private 0700 vault before writing the
+      // destination through SSHExport.withDestination (0600 + cleared ACLs + O_EXCL).
+      try secureDirectory(vault)
+      let scratch = vault.appendingPathComponent(".export-" + UUID().uuidString, isDirectory: true)
       try require(mkdir(scratch.path, 0o700) == 0, "Cannot prepare export location")
-      defer { rmdir(scratch.path) }
+      defer { try? fm.removeItem(at: scratch) }
       let copy = scratch.appendingPathComponent("identity")
       try fm.copyItem(at: original, to: copy)
-      defer { unlink(copy.path) }
       try regular(copy)
       var env = childEnv
       env["SKA_EXPORT_DESTINATION"] = destination

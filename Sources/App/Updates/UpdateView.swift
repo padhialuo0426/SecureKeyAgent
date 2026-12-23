@@ -67,7 +67,7 @@ struct UpdateView: View {
             "GitHub 확인 중…"))
       } else if let update = center.available {
         Text(
-          "SecureKeyAgent \(update.version.description) · \(ByteCountFormatter.string(fromByteCount: Int64(update.size), countStyle: .file))"
+          "SecureKeyAgent \(update.version.description) · \(Int64(update.size).formatted(.byteCount(style: .file)))"
         )
         .font(.headline)
         Text(
