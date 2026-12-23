@@ -56,6 +56,17 @@ final class AgentSocket: @unchecked Sendable {
     try require(result == 0, "Socket error: \(String(cString:strerror(errno)))")
   }
   func readable() throws -> Bool {
+    if stopping != 0 { return false }
+    if shutdownReadFD >= 0 {
+      var pollFDs = [
+        pollfd(fd: fd, events: Int16(POLLIN), revents: 0),
+        pollfd(fd: shutdownReadFD, events: Int16(POLLIN), revents: 0),
+      ]
+      let count = poll(&pollFDs, 2, 200)
+      try require(count >= 0 || errno == EINTR, "Socket poll failed")
+      if stopping != 0 { return false }
+      return count > 0 && pollFDs[0].revents != 0
+    }
     var pollFD = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
     let count = poll(&pollFD, 1, 200)
     try require(count >= 0 || errno == EINTR, "Socket poll failed")

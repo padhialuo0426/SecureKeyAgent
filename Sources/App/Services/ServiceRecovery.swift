@@ -82,9 +82,9 @@ extension ServiceController: RegistrationClient {
     let job = service(agent)
     guard job.status == .enabled else { return }
     try await job.unregister()
-    for _ in 0..<40 {
+    for attempt in 0..<50 {
       if job.status != .enabled, try await query("status", agent) != "running" { return }
-      try await Task.sleep(for: .milliseconds(125))
+      try await Task.sleep(for: .milliseconds(attempt < 15 ? 40 : 125))
     }
     throw RequestError("Could not stop " + agent.rawValue.uppercased())
   }

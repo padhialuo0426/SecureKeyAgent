@@ -146,32 +146,36 @@ enum SSHImport {
       try secureDirectory(vault)
       try lock("ssh") { try SSHKeychain.remove(args[1], confirm: args[2]) }
     case "serve":
-      try secureDirectory(vault)
-      try lock("ssh") {
-        let names = args.count == 1 ? try SSHKeychain.names() : Array(args.dropFirst())
-        try require(
-          !names.isEmpty && names.count <= 24 && Set(names).count == names.count,
-          "Select 1–24 distinct identities")
-        let keys = try names.map { try SSHKeychain.read($0).identity }
-        let pool = SigningPool()
-        let control = try pool.grants.listen(
-          allowed: keys, sessions: { [weak pool] in pool?.sessionSummary() ?? [:] })
-        defer {
-          withExtendedLifetime(control) {}
-          unlink(TemporaryGrants.path(false))
-        }
-        try SSHAgent.listen(prune: pool.prune) { request, peer in
-          return try SSHFrame.route(request, keys: keys) { id, packet in
-            try ActivityLog.track(.sshSign, key: id.fingerprint) {
-              try pool.sign(id, packet, peer: peer)
-            }
-          }
-        }
-      }
+      try serve(Array(args.dropFirst()))
     case "_sign" where args.count == 2 || args.count == 4:
       try ProcessSecurity.validateParent()
       try worker(args)
     default: throw Failure(usage)
+    }
+  }
+
+  static func serve(_ namesArg: [String] = [], waitLock: Double = 0) throws {
+    try secureDirectory(vault)
+    try lock("ssh", wait: waitLock) {
+      let names = namesArg.isEmpty ? try SSHKeychain.names() : namesArg
+      try require(
+        !names.isEmpty && names.count <= 24 && Set(names).count == names.count,
+        "Select 1–24 distinct identities")
+      let keys = try names.map { try SSHKeychain.read($0).identity }
+      let pool = SigningPool()
+      let control = try pool.grants.listen(
+        allowed: keys, sessions: { [weak pool] in pool?.sessionSummary() ?? [:] })
+      defer {
+        withExtendedLifetime(control) {}
+        unlink(TemporaryGrants.path(false))
+      }
+      try SSHAgent.listen(prune: pool.prune) { request, peer in
+        return try SSHFrame.route(request, keys: keys) { id, packet in
+          try ActivityLog.track(.sshSign, key: id.fingerprint) {
+            try pool.sign(id, packet, peer: peer)
+          }
+        }
+      }
     }
   }
 }

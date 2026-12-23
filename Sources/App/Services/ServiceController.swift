@@ -50,10 +50,11 @@ actor ServiceController {
   }
 
   func waitFor(_ agent: BackgroundAgent, running: Bool) async throws {
-    for _ in 0..<65 {
+    for attempt in 0..<90 {
       let result = try await query("status", agent)
       if running ? result == "running" : result != "running" { return }
-      try await Task.sleep(for: .milliseconds(220))
+      let delayMs = attempt < 15 ? 40 : (attempt < 35 ? 100 : 200)
+      try await Task.sleep(for: .milliseconds(delayMs))
     }
     throw RequestError(
       "Could not verify \(agent.rawValue.uppercased()) service. Check Login Items and the socket.")

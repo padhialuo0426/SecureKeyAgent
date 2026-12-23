@@ -1,5 +1,5 @@
-import KeyModel
 // SPDX-License-Identifier: Apache-2.0
+import KeyModel
 import SwiftUI
 
 enum BackupMode: String, CaseIterable, Identifiable {
@@ -28,12 +28,83 @@ enum BackupMode: String, CaseIterable, Identifiable {
   }
 }
 
+private enum RestoreTarget: String, CaseIterable, Identifiable {
+  case thisMac, anotherMac
+  var id: String { rawValue }
+  var isPortable: Bool { self == .anotherMac }
+  var title: String {
+    switch self {
+    case .thisMac: tr("This Mac only", "仅限本机", "僅限本機", "この Mac のみ", "이 Mac에서만")
+    case .anotherMac: tr("Another Mac", "跨设备", "跨裝置", "別の Mac", "다른 Mac")
+    }
+  }
+}
+
+private struct LiquidGlassTabs<Option: Hashable & Identifiable>: View {
+  let options: [Option]
+  @Binding var selection: Option
+  var tint: Color? = nil
+  let title: (Option) -> String
+  @ViewState private var hovered: Option?
+
+  var body: some View {
+    GlassEffectContainer(spacing: 4) {
+      HStack(spacing: 4) {
+        ForEach(options) { option in
+          let active = selection == option
+          let glass: Glass =
+            if active {
+              if let tint {
+                .regular.tint(tint).interactive()
+              } else {
+                .regular.interactive()
+              }
+            } else {
+              .identity
+            }
+          Button {
+            withAnimation(.snappy(duration: 0.22)) {
+              selection = option
+            }
+          } label: {
+            Text(title(option))
+              .font(.callout.weight(active ? .semibold : .medium))
+              .foregroundStyle(
+                active
+                  ? (tint != nil ? Color.white : Color.primary)
+                  : Color.secondary.opacity(hovered == option ? 1 : 0.85)
+              )
+              .frame(maxWidth: .infinity)
+              .padding(.horizontal, 12)
+              .padding(.vertical, 6)
+              .contentShape(Capsule())
+          }
+          .buttonStyle(.plain)
+          .onHover { isHovering in
+            hovered = isHovering ? option : (hovered == option ? nil : hovered)
+          }
+          .background {
+            if !active && hovered == option {
+              Capsule().fill(.primary.opacity(0.06))
+            }
+          }
+          .glassEffect(glass, in: .capsule)
+        }
+      }
+      .padding(3)
+      .background(.quaternary.opacity(0.28), in: Capsule())
+      .overlay { Capsule().strokeBorder(.primary.opacity(0.08)) }
+    }
+  }
+}
+
 struct BackupSheet: View {
   static var title: String { tr("Backup and Restore", "备份与恢复", "備份與還原", "バックアップと復元", "백업 및 복원") }
   let store: Library
   @ViewState private var mode: BackupMode = .save
-  @ViewState private var portable = false
+  @ViewState private var target: RestoreTarget = .thisMac
   @ViewState private var selection = ""
+  private var portable: Bool { target.isPortable }
   private var selected: KeyInfo? { store.keys.first { $0.id == selection && $0.canExportPrivate } }
   private var scope: [KeyInfo] {
     if let selected { return [selected] }
@@ -41,6 +112,8 @@ struct BackupSheet: View {
   }
   private var challenge: String { mode.challenge(portable: portable) }
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.colorSchemeContrast) private var contrast
   @ViewState private var password = ""
   @ViewState private var again = ""
   @ViewState private var confirmation = ""
@@ -71,11 +144,10 @@ struct BackupSheet: View {
     confirmation = ""
   }
   var body: some View {
-    VStack(alignment: .leading, spacing: 13) {
+    VStack(alignment: .leading, spacing: 14) {
       Label(Self.title, systemImage: "externaldrive.badge.timemachine").font(.title2.bold())
-      Picker(Self.title, selection: $mode) {
-        ForEach(BackupMode.allCases) { Text($0.name).tag($0) }
-      }.pickerStyle(.segmented).labelsHidden().onChange(of: mode) { reset() }
+      LiquidGlassTabs(options: BackupMode.allCases, selection: $mode) { $0.name }
+        .onChange(of: mode) { reset() }
       if mode == .save {
         Picker(tr("Scope", "备份范围", "備份範圍", "対象", "범위"), selection: $selection) {
           Text(tr("Entire library", "整个密钥库", "整個金鑰庫", "ライブラリ全体", "전체 보관함")).tag("")
@@ -83,61 +155,142 @@ struct BackupSheet: View {
             Text(item.name + " · " + item.fingerprint.suffix(12)).tag(item.id)
           }
         }.onChange(of: selection) { confirmation = "" }
-        Picker(tr("Restore on", "恢复场景", "還原位置", "復元先", "복원 위치"), selection: $portable) {
-          Text(tr("This Mac only", "仅限本机", "僅限本機", "この Mac のみ", "이 Mac에서만")).tag(false)
-          Text(tr("Another Mac", "跨设备", "跨裝置", "別の Mac", "다른 Mac")).tag(true)
-        }.pickerStyle(.segmented).onChange(of: portable) { reset() }
+        HStack(spacing: 12) {
+          Text(tr("Restore on", "恢复场景", "還原位置", "復元先", "복원 위치"))
+            .foregroundStyle(.secondary)
+          LiquidGlassTabs(
+            options: RestoreTarget.allCases,
+            selection: $target,
+            tint: portable ? .red : nil
+          ) { $0.title }
+          .onChange(of: target) { reset() }
+        }
         let supported = scope.filter { $0.hasPrivateMaterial != false }
-        Text(
-          tr("Included entries", "备份条目", "備份項目", "対象の秘密鍵", "포함된 개인 키") + " · "
-            + String(supported.count)
-        ).font(.headline)
-        ScrollView {
-          VStack(alignment: .leading, spacing: 6) {
-            ForEach(supported) { key in
-              Text(key.name + " · " + key.fingerprint.suffix(12)).lineLimit(1).truncationMode(
-                .middle)
+        VStack(alignment: .leading, spacing: 8) {
+          HStack(spacing: 6) {
+            Text(tr("Included entries", "备份条目", "備份項目", "対象の秘密鍵", "포함된 개인 키"))
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(.secondary)
+            Text(String(supported.count))
+              .font(.caption.monospacedDigit().weight(.medium))
+              .foregroundStyle(.secondary)
+              .padding(.horizontal, 7)
+              .padding(.vertical, 2)
+              .background(.quaternary.opacity(0.6), in: Capsule())
+          }
+          ScrollView {
+            if supported.isEmpty {
+              Text(tr("No eligible entries", "没有可备份的密钥", "沒有可備份的金鑰", "対象なし", "대상 키가 없습니다"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .center)
+            } else {
+              VStack(alignment: .leading, spacing: 7) {
+                ForEach(supported) { key in
+                  HStack(spacing: 8) {
+                    Emblem(provider: key.provider, size: 20)
+                    Text(key.name)
+                      .lineLimit(1)
+                      .truncationMode(.tail)
+                    Spacer(minLength: 8)
+                    Text(key.fingerprint.suffix(12))
+                      .font(.caption.monospaced())
+                      .foregroundStyle(.secondary)
+                  }
+                }
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
             }
-          }.frame(maxWidth: .infinity, alignment: .leading)
-        }.frame(maxHeight: 95)
+          }
+          .frame(minHeight: 72, maxHeight: 138)
+          .padding(10)
+          .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+          .overlay {
+            RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary)
+          }
+        }
         if portable {
-          Label(
-            tr(
-              "Anyone with the file and password can restore these keys. Keep a unique password separately. It cannot be reset.",
-              "持有文件和口令的人可在其他 Mac 上恢复私钥。请单独保管独立的强口令，遗失后无法重置。", "持有檔案和密碼者可還原私鑰，密碼無法重設。",
-              "ファイルとパスワードで復元できます。パスワードの再設定はできません。", "파일과 암호로 키를 복원할 수 있습니다. 암호는 재설정할 수 없습니다."),
-            systemImage: "exclamationmark.triangle.fill"
-          ).foregroundStyle(Color.removalText)
-          Text(
-            tr(
-              "Software keys only. Hardware, FIDO and jobs excluded.",
-              "仅包含软件密钥，排除安全隔区、FIDO 和自动化任务。", "僅含軟體金鑰，排除硬體及工作。", "ソフトウェア鍵のみ。", "소프트웨어 키만 포함합니다.")
-          ).font(.callout)
+          VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+              Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+              Text(
+                tr(
+                  "Anyone with this file and password can restore these keys",
+                  "持有备份文件和口令的人可在其他 Mac 上恢复私钥",
+                  "持有檔案和密碼者可在其他 Mac 還原私鑰",
+                  "ファイルとパスワードで別の Mac に復元できます",
+                  "파일과 암호가 있으면 다른 Mac에서 키를 복원할 수 있습니다")
+              )
+              .font(.headline)
+            }
+            Text(
+              tr(
+                "Keep a unique password separately — it cannot be reset. Software keys only; hardware, FIDO and jobs are excluded.",
+                "请单独保管强口令，遗失后无法找回。仅包含软件密钥，不包含安全隔区、FIDO 和自动化任务。",
+                "請單獨保管密碼，遺失後無法重設。僅含軟體金鑰，排除硬體、FIDO 及工作。",
+                "パスワードは別に保管してください（再設定不可）。ソフトウェア鍵のみ対象です。",
+                "암호는 별도로 보관하세요(재설정 불가). 소프트웨어 키만 포함됩니다.")
+            )
+            .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(12)
+          .background(
+            Color.red.opacity(scheme == .dark ? 0.14 : 0.10), in: RoundedRectangle(cornerRadius: 12)
+          )
+          .overlay {
+            RoundedRectangle(cornerRadius: 12)
+              .strokeBorder(Color.red.opacity(contrast == .increased ? 1 : 0.8))
+          }
         } else {
           Text(
             tr(
               "Requires the original Mac and your recovery password. Hardware keys stay on the device.",
               "恢复需要原 Mac 和独立口令。硬件私钥不会离开设备。", "還原需原 Mac 和密碼。硬體私鑰保留於裝置。", "元の Mac とパスワードが必要です。",
-              "원래 Mac 및 암호가 필요합니다."))
+              "원래 Mac 및 암호가 필요합니다.")
+          )
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
         }
       } else if mode == .restore {
         Text(
           tr(
-            "Stop both services. Requires an empty library and default policies. Check the backup first.",
-            "先检查备份并停用两项服务。目标库必须为空且没有已保存的策略。", "先檢查備份並停用服務，目標須為空白庫與預設政策。",
-            "両サービスを停止し、空のライブラリに復元します。", "두 서비스를 중지하세요. 빈 보관함 및 기본 정책이 필요합니다."))
+            "Stop both services before restoring. Requires an empty library and default policies. Check the backup first.",
+            "恢复前请先检查备份并停用两项后台服务。目标密钥库必须为空且没有已保存的策略。",
+            "還原前請先檢查備份並停用服務，目標須為空白庫與預設政策。",
+            "復元前に両サービスを停止してください。空のライブラリと既定ポリシーが必要です。",
+            "복원 전에 두 서비스를 중지하세요. 빈 보관함 및 기본 정책이 필요합니다.")
+        )
+        .fixedSize(horizontal: false, vertical: true)
       }
       if mode != .save {
         Text(
           tr(
-            "The archive identifies the restore scope. Only Argon2id v1 is supported.",
-            "自动识别归档的恢复场景。仅支持 Argon2id 首版归档。", "自動識別，僅支援 Argon2id v1。", "Argon2id v1 のみ対応。",
-            "Argon2id v1만 지원합니다."))
-      }
-      Label("Argon2id · 2 GiB · AES-256-GCM", systemImage: "lock.shield").font(.callout)
+            "The archive automatically identifies whether it is for this Mac or another Mac.",
+            "系统会自动识别备份属于仅限本机还是跨设备归档。",
+            "系統會自動識別備份屬於僅限本機或跨裝置歸檔。",
+            "アーカイブから復元先の種類を自動で判別します。",
+            "아카이브에서 복원 대상을 자동으로 식별합니다.")
+        )
+        .font(.callout)
         .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      }
       if let block {
-        Text(block).foregroundStyle(Color.removalText)
+        HStack(alignment: .top, spacing: 8) {
+          Image(systemName: "exclamationmark.circle.fill")
+            .foregroundStyle(Color.removalText)
+            .padding(.top, 2)
+          Text(block)
+            .foregroundStyle(Color.removalText)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
       } else {
         SecureField(
           tr(
@@ -147,13 +300,22 @@ struct BackupSheet: View {
           SecureField(tr("Repeat password", "再次输入恢复口令", "再次輸入密碼", "確認入力", "암호 확인"), text: $again)
         }
         if !challenge.isEmpty {
-          Text(
-            tr("Type to confirm", "输入以下内容确认", "輸入以下內容確認", "確認入力", "입력하여 확인") + "  " + challenge
-          ).font(.body.monospaced().bold())
-          TextField(
-            tr("Enter confirmation phrase", "在此输入确认文字", "在此輸入確認文字", "確認語句を入力", "확인 문구 입력"),
-            text: $confirmation
-          ).autocorrectionDisabled()
+          VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+              Text(tr("Type to confirm", "输入以下内容确认", "輸入以下內容確認", "確認入力", "입력하여 확인"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+              Text(challenge)
+                .font(.callout.monospaced().bold())
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
+            }
+            TextField(
+              tr("Enter confirmation phrase", "在此输入确认文字", "在此輸入確認文字", "確認語句を入力", "확인 문구 입력"),
+              text: $confirmation
+            ).autocorrectionDisabled()
+          }
         }
       }
       HStack {
@@ -161,7 +323,7 @@ struct BackupSheet: View {
         Button(tr("Cancel", "取消", "取消", "キャンセル", "취소")) { dismiss() }.keyboardShortcut(
           .cancelAction)
         Button(tr("Choose File…", "选择文件…", "選擇檔案…", "ファイルを選択…", "파일 선택…")) { choose() }
-          .buttonStyle(.borderedProminent).tint(.slateAccent)
+          .buttonStyle(.borderedProminent).tint(portable && mode == .save ? .red : .slateAccent)
           .disabled(
             block != nil
               || !mode.ready(
@@ -172,6 +334,8 @@ struct BackupSheet: View {
     }.textFieldStyle(.roundedBorder).controlSize(.large).fixedSize(
       horizontal: false, vertical: true
     ).frame(width: 510).padding(24)
+      .animation(.easeInOut(duration: 0.16), value: mode)
+      .animation(.easeInOut(duration: 0.16), value: target)
       .onDisappear {
         password = ""
         again = ""

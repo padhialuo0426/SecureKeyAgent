@@ -16,7 +16,7 @@
 
 SecureKeyAgent 可以帮你统一管理本机的 SSH 身份、OpenPGP 证书和 Apple 安全隔区（Secure Enclave）密钥。你不用再手动翻找私钥文件、折腾后台代理进程，只要在一个界面里就能核对指纹、决定哪些密钥对终端开放，并在需要签名或解密时通过 Touch ID、Apple Watch 或系统密码直接确认。
 
-**当前版本：** `v1.3.2` · Apple 芯片 · 正式版 DMG 需要 macOS 27 或更高版本
+**当前版本：** `v1.3.3` · Apple 芯片 · 正式版 DMG 需要 macOS 27 或更高版本
 
 ## 核心功能
 
@@ -29,7 +29,7 @@ SecureKeyAgent 可以帮你统一管理本机的 SSH 身份、OpenPGP 证书和 
 
 前往 [GitHub Releases](https://github.com/padhialuo0426/SecureKeyAgent/releases/latest) 下载最新的 DMG 安装包：
 
-1. 打开 `SecureKeyAgent-1.3.2-macOS-arm64.dmg`，将 **SecureKeyAgent** 拖进“应用程序”文件夹，随后推出镜像。
+1. 打开 `SecureKeyAgent-1.3.3-macOS-arm64.dmg`，将 **SecureKeyAgent** 拖进“应用程序”文件夹，随后推出镜像。
 2. 首次启动后点击 **打开密钥库**。如果 macOS 弹出钥匙串访问请求，请先核对发起请求的是应用内置的辅助程序，再允许访问。
 3. 按 `⌘N` 创建你的第一把密钥；如果手头已有同机备份，请趁密钥库还是空的，先按[备份与恢复指南](docs/zh-CN/backup.md)完成恢复。
 4. 需要接入终端或 Git 时，打开侧边栏的 **后台服务**，按需启用 SSH 或 GPG。

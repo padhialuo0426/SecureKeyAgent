@@ -200,8 +200,8 @@ struct Draft: Identifiable {
     selected: KeyInfo?
   ) {
     let status = tr(
-      "Deriving backup key (Argon2id · 2 GiB)…", "正在计算 Argon2id 备份密钥（2 GiB）…",
-      "正在計算 Argon2id 備份金鑰（2 GiB）…", "Argon2id 鍵を導出中（2 GiB）…", "Argon2id 백업 키 계산 중 (2 GiB)…")
+      "Processing encrypted backup…", "正在处理加密备份…", "正在處理加密備份…", "暗号化バックアップを処理中…",
+      "암호화된 백업 처리 중…")
     run(status: status) {
       var args = ["_backup", mode.rawValue, file.path, confirmation]
       if mode == .save {

@@ -46,6 +46,7 @@ struct ServicesView: View {
   @ViewState private var busy = false
   @ViewState private var problem: String?
   @ViewState private var copied = false
+  @ViewState private var copiedEndpoint: BackgroundAgent?
 
   static var title: String {
     tr("Background Services", "后台服务", "背景服務", "バックグラウンドサービス", "백그라운드 서비스")
@@ -114,8 +115,7 @@ struct ServicesView: View {
                 ).foregroundStyle(.secondary)
               }
             }
-            Text("~/" + ManagerBuild.mainDirectory + "/" + agent.socket)
-              .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+            endpointRow(for: agent)
             if let state = states[agent] {
               HStack {
                 switch state {
@@ -176,6 +176,11 @@ struct ServicesView: View {
       try? await Task.sleep(for: .seconds(2))
       if !Task.isCancelled { copied = false }
     }
+    .task(id: copiedEndpoint) {
+      guard copiedEndpoint != nil else { return }
+      try? await Task.sleep(for: .seconds(1.5))
+      if !Task.isCancelled { copiedEndpoint = nil }
+    }
     .alert(
       "SecureKeyAgent",
       isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })
@@ -205,35 +210,106 @@ struct ServicesView: View {
     }
   }
 
+  @ViewBuilder private func endpointRow(for agent: BackgroundAgent) -> some View {
+    let variable = agent == .ssh ? "SSH_AUTH_SOCK" : "GNUPGHOME"
+    let displayPath =
+      agent == .ssh
+      ? "~/" + ManagerBuild.mainDirectory + "/agent.sock"
+      : "~/" + ManagerBuild.mainDirectory + "/gpg"
+    let fullPath =
+      agent == .ssh
+      ? "$HOME/" + ManagerBuild.mainDirectory + "/agent.sock"
+      : "$HOME/" + ManagerBuild.mainDirectory + "/gpg"
+    let isCopied = copiedEndpoint == agent
+    HStack(spacing: 8) {
+      Text(variable)
+        .font(.caption.monospaced().weight(.semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 5))
+      Text(displayPath)
+        .font(.system(.callout, design: .monospaced))
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .textSelection(.enabled)
+      Spacer(minLength: 4)
+      Button {
+        store.copy("export \(variable)=\"\(fullPath)\"")
+        copiedEndpoint = agent
+      } label: {
+        Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+          .foregroundStyle(isCopied ? Color.green : Color.secondary)
+      }
+      .buttonStyle(.borderless)
+      .controlSize(.small)
+      .help(
+        agent == .ssh
+          ? tr("Copy SSH_AUTH_SOCK export", "复制 SSH_AUTH_SOCK 配置", "複製 SSH_AUTH_SOCK 設定", "SSH_AUTH_SOCK をコピー", "SSH_AUTH_SOCK 복사")
+          : tr(
+            "Copy GNUPGHOME export (GnuPG uses gpg/S.gpg-agent inside this directory)",
+            "复制 GNUPGHOME 配置（GnuPG 固定使用此目录下的 S.gpg-agent）",
+            "複製 GNUPGHOME 設定（GnuPG 固定使用此目錄下的 S.gpg-agent）",
+            "GNUPGHOME をコピー（GnuPG は内部の S.gpg-agent を使用）",
+            "GNUPGHOME 복사 (GnuPG는 내부 S.gpg-agent 사용)"))
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 6)
+    .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+  }
+
   private func refresh(_ only: BackgroundAgent? = nil) {
     guard !busy else { return }
     busy = true
     Task {
       defer { busy = false }
-      for agent in BackgroundAgent.allCases where only == nil || only == agent {
-        do {
-          let report = try await controller.diagnose(agent)
+      let agents = BackgroundAgent.allCases.filter { only == nil || only == $0 }
+      async let selectionResult: Result<String, Error>? = {
+        guard only != .gpg else { return nil }
+        do { return .success(try await controller.selection()) } catch { return .failure(error) }
+      }()
+      let reports = await withTaskGroup(
+        of: (BackgroundAgent, Result<ServiceDiagnostic, Error>).self
+      ) { group in
+        for agent in agents {
+          group.addTask {
+            do { return (agent, .success(try await controller.diagnose(agent))) } catch {
+              return (agent, .failure(error))
+            }
+          }
+        }
+        var collected = [BackgroundAgent: Result<ServiceDiagnostic, Error>]()
+        for await (agent, outcome) in group { collected[agent] = outcome }
+        return collected
+      }
+      for agent in agents {
+        switch reports[agent] {
+        case .success(let report):
           diagnostics[agent] = report
           if report.state == .running { UpdateCenter.shared.resolved(agent) }
-        } catch {
+        case .failure(let error):
           diagnostics[agent] = nil
           problem = agent.rawValue.uppercased() + " · " + error.localizedDescription
+        case nil: break
         }
       }
-      guard only != .gpg else { return }
-      do {
-        let saved = try await controller.selection()
-        let validTags = Set(["imported"] + choices.map(\.id))
-        if !validTags.contains(saved) {
-          source = hasImported ? "imported" : (choices.first?.id ?? "imported")
-        } else if states[.ssh] == .off && saved == "imported" && !hasImported,
-          let first = choices.first
-        {
-          source = first.id
-        } else {
-          source = saved
+      if let selectionOutcome = await selectionResult {
+        switch selectionOutcome {
+        case .success(let saved):
+          let validTags = Set(["imported"] + choices.map(\.id))
+          if !validTags.contains(saved) {
+            source = hasImported ? "imported" : (choices.first?.id ?? "imported")
+          } else if states[.ssh] == .off && saved == "imported" && !hasImported,
+            let first = choices.first
+          {
+            source = first.id
+          } else {
+            source = saved
+          }
+        case .failure(let error):
+          problem = error.localizedDescription
         }
-      } catch { problem = error.localizedDescription }
+      }
     }
   }
 

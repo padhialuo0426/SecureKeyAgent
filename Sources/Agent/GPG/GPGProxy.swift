@@ -176,6 +176,9 @@ private final class GPGConnection: @unchecked Sendable {
     var events = [client.fd, backend, callback.fd].map {
       pollfd(fd: $0, events: Int16(POLLIN), revents: 0)
     }
+    if shutdownReadFD >= 0 {
+      events.append(pollfd(fd: shutdownReadFD, events: Int16(POLLIN), revents: 0))
+    }
     var up = AssuanLines()
     var down = AssuanLines()
     var activity = ContinuousClock.now
@@ -183,9 +186,10 @@ private final class GPGConnection: @unchecked Sendable {
       try up.check()
       try down.check()
       if ContinuousClock.now >= activity.advanced(by: .seconds(30)) { return }
-      let count = poll(&events, 3, 250)
+      let count = poll(&events, nfds_t(events.count), 250)
       if count < 0 && errno == EINTR { continue }
       if count < 0 { return }
+      if stopping != 0 { return }
       if count == 0 { continue }
       defer { activity = .now }
       if events[1].revents != 0 {
@@ -224,9 +228,9 @@ private final class GPGConnection: @unchecked Sendable {
 
 enum GPGProxy {
   static let path = gpgHome.appendingPathComponent("S.gpg-agent").path
-  static func serve() throws {
+  static func serve(waitLock: Double = 0) throws {
     try GPGAgent.initialize()
-    try lock("gpg-listener") { try listen() }
+    try lock("gpg-listener", wait: waitLock) { try listen() }
   }
   private static func listen() throws {
     handleShutdown()

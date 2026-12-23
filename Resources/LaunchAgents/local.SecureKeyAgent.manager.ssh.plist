@@ -9,5 +9,5 @@
   <key>LimitLoadToSessionType</key><string>Aqua</string>
   <key>KeepAlive</key><true/>
   <key>RunAtLoad</key><true/>
-  <key>ThrottleInterval</key><integer>10</integer>
+  <key>ThrottleInterval</key><integer>1</integer>
 </dict></plist>

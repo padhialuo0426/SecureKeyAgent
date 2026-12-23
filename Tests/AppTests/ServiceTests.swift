@@ -21,6 +21,7 @@ import Testing
       ])
     #expect(job["KeepAlive"] as? Bool == true)
     #expect(job["RunAtLoad"] as? Bool == true)
+    #expect(job["ThrottleInterval"] as? Int == 1)
     #expect(job["Program"] == nil)
   }
 }

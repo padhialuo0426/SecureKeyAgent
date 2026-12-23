@@ -64,17 +64,19 @@ enum AgentService {
   }
 
   static func run(_ agent: BackgroundAgent) throws {
+    handleShutdown()
+    let handoffWait: Double = 3.0
     switch agent {
     case .ssh:
       let choice = try source()
       try validateSSH(choice)
-      if choice == "imported" { return try SSHImport.main(["serve"]) }
-      if choice == "local:identity" { return try SSHAgent.serve() }
-      try lock("ssh") {
+      if choice == "imported" { return try SSHImport.serve(waitLock: handoffWait) }
+      if choice == "local:identity" { return try SSHAgent.serve(waitLock: handoffWait) }
+      try lock("ssh", wait: handoffWait) {
         try NamedSSH.serve(String(choice.dropFirst(6)), at: authSocket)
       }
     case .gpg:
-      try GPGProxy.serve()
+      try GPGProxy.serve(waitLock: handoffWait)
     }
   }
 

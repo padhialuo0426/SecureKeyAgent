@@ -53,13 +53,13 @@ enum SSHAgent {
     else { throw Failure("Invalid public key") }
     return SSHIdentity(name: "identity", algorithm: String(fields[0]), blob: pub)
   }
-  static func serve() throws {
+  static func serve(waitLock: Double = 0) throws {
     try secureDirectory(vault)
     try regular(Passphrase.ssh.file)
     try encrypted(identity)
     _ = try helper("askpass")
     let id = try localIdentity()
-    try lock("ssh") {
+    try lock("ssh", wait: waitLock) {
       try FileSigningPool.serve(id, local: true, path: authSocket)
     }
   }

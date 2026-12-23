@@ -15,7 +15,7 @@ func require(_ condition: Bool, _ message: String) throws {
   if !condition { throw Failure(message) }
 }
 func warn(_ message: String) {
-  FileHandle.standardError.write(Data((message + "\n").utf8))
+  try? FileHandle.standardError.write(contentsOf: Data((message + "\n").utf8))
 }
 func out(_ message: String) {
   do { try FileHandle.standardOutput.write(contentsOf: Data((message + "\n").utf8)) } catch {
@@ -125,13 +125,19 @@ func helper(_ name: String) throws -> URL {
   }
   return link
 }
-func lock<T>(_ name: String, _ operation: () throws -> T) throws -> T {
+func lock<T>(_ name: String, wait: Double = 0, _ operation: () throws -> T) throws -> T {
   let fd = open(
     vault.appendingPathComponent(name + ".lock").path, O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_RDWR,
     0o600)
   try require(fd >= 0, "Cannot open lock")
   defer { close(fd) }
-  try require(flock(fd, LOCK_EX | LOCK_NB) == 0, "Another SecureKeyAgent operation is running")
+  let deadline = wait > 0 ? ProcessInfo.processInfo.systemUptime + wait : 0
+  while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+    guard wait > 0, stopping == 0, ProcessInfo.processInfo.systemUptime < deadline else {
+      throw Failure("Another SecureKeyAgent operation is running")
+    }
+    usleep(25_000)
+  }
   return try operation()
 }
 func process(
@@ -179,9 +185,32 @@ func run(
     "\((path as NSString).lastPathComponent) failed (\(p.terminationStatus))")
 }
 // A signal handler must not invoke Swift allocation or Foundation APIs.
+// A non-blocking self-pipe wakes poll() loops immediately using async-signal-safe write(2).
 nonisolated(unsafe) var stopping: sig_atomic_t = 0
+nonisolated(unsafe) var shutdownReadFD: Int32 = -1
+nonisolated(unsafe) var shutdownWriteFD: Int32 = -1
 func handleShutdown() {
-  signal(SIGINT) { _ in stopping = 1 }
-  signal(SIGTERM) { _ in stopping = 1 }
-  signal(SIGHUP) { _ in stopping = 1 }
+  if shutdownReadFD < 0 {
+    var fds: [Int32] = [-1, -1]
+    if pipe(&fds) == 0 {
+      for fd in fds {
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        let flags = fcntl(fd, F_GETFL)
+        if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+      }
+      shutdownReadFD = fds[0]
+      shutdownWriteFD = fds[1]
+    }
+  }
+  let trigger: @convention(c) (Int32) -> Void = { _ in
+    stopping = 1
+    let fd = shutdownWriteFD
+    if fd >= 0 {
+      var byte: UInt8 = 1
+      _ = Darwin.write(fd, &byte, 1)
+    }
+  }
+  signal(SIGINT, trigger)
+  signal(SIGTERM, trigger)
+  signal(SIGHUP, trigger)
 }
