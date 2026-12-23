@@ -17,7 +17,7 @@ enum GPGTools {
     let managed = [
       "homedir", "options", "agent-program", "pinentry-mode", "passphrase",
       "passphrase-file", "passphrase-fd", "passphrase-repeat", "exec-path",
-      "autostart", "command-fd", "override-session-key", "status-file",
+      "autostart", "command-fd", "command-file", "override-session-key", "status-file",
     ]
     for arg in args.prefix(while: { $0 != "--" }) where arg.hasPrefix("--") {
       let key = arg.dropFirst(2).prefix(while: { $0 != "=" })

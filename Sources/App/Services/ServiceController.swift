@@ -7,12 +7,25 @@ enum AgentState: Equatable, Sendable {
   case off, approval, starting, running, occupied
 }
 
+struct ServiceDiagnostic: Sendable {
+  let registration: SMAppService.Status
+  let socket: String
+  var checkedAt = Date.now
+
+  var state: AgentState {
+    if registration == .requiresApproval { return .approval }
+    if socket == "other" { return .occupied }
+    if registration == .enabled { return socket == "running" ? .running : .starting }
+    return socket == "running" ? .occupied : .off
+  }
+}
+
 actor ServiceController {
-  private func service(_ agent: BackgroundAgent) -> SMAppService {
+  func service(_ agent: BackgroundAgent) -> SMAppService {
     SMAppService.agent(plistName: agent.label + ".plist")
   }
 
-  private func query(_ action: String, _ agent: BackgroundAgent) async throws -> String {
+  func query(_ action: String, _ agent: BackgroundAgent) async throws -> String {
     let data = try await Backend.call(["_service", action, agent.rawValue])
     return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
   }
@@ -20,14 +33,23 @@ actor ServiceController {
   func selection() async throws -> String { try await query("source", .ssh) }
 
   func state(_ agent: BackgroundAgent) async throws -> AgentState {
-    let status = service(agent).status
-    if status == .requiresApproval { return .approval }
-    let socket = try await query("status", agent)
-    if status == .enabled { return socket == "running" ? .running : .starting }
-    return ["other", "running"].contains(socket) ? .occupied : .off
+    try await diagnose(agent).state
   }
 
-  private func waitFor(_ agent: BackgroundAgent, running: Bool) async throws {
+  func diagnose(_ agent: BackgroundAgent) async throws -> ServiceDiagnostic {
+    let socket = try await query("status", agent)
+    return ServiceDiagnostic(registration: service(agent).status, socket: socket)
+  }
+
+  func repair(_ agent: BackgroundAgent) async throws {
+    guard ManagerBuild.production, Bundle.main.bundleIdentifier == ManagerBuild.identifier,
+      try await diagnose(agent).state == .starting
+    else { return }
+    let result = await ServiceRecovery.restore([agent], using: self)
+    if let reason = result.failures[agent] { throw RequestError(reason) }
+  }
+
+  func waitFor(_ agent: BackgroundAgent, running: Bool) async throws {
     for _ in 0..<65 {
       let result = try await query("status", agent)
       if running ? result == "running" : result != "running" { return }

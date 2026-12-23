@@ -28,8 +28,16 @@ enum GPGAgent {
     }
   }
   static func execute(_ args: [String], check: () throws -> Void = {}) throws {
-    try secureDirectory(vault)
     try GPGTools.validateArguments(args)
+    try withBroker(check: check) {
+      try run(
+        try GPGTools.path("gpg"),
+        ["--no-options", "--no-autostart", "--homedir", gpgHome.path] + args, interactive: true,
+        limit: 0)
+    }
+  }
+  static func withBroker(check: () throws -> Void = {}, _ body: () throws -> Void) throws {
+    try secureDirectory(vault)
     try regular(Passphrase.gpg.file)
     try initialize()
     try lock("gpg-client") {
@@ -49,10 +57,7 @@ enum GPGAgent {
       try socket.attach(GPGProxy.path, listening: false)
       let peer = try PeerIdentity(socket.fd)
       try require(peer.matchesCurrentBuild(), "Unexpected GPG broker")
-      try run(
-        try GPGTools.path("gpg"),
-        ["--no-options", "--no-autostart", "--homedir", gpgHome.path] + args, interactive: true,
-        limit: 0)
+      try body()
     }
   }
 }

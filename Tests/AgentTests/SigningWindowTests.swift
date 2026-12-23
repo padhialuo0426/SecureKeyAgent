@@ -76,3 +76,17 @@ import Testing
   #expect(!peer.alive)
   #expect(!peer.isCurrent && peer.session == nil)
 }
+
+@Test func reportingAnApprovalNeverExtendsIt() throws {
+  let start = ContinuousClock.now
+  let wall = Date.now
+  var deadline = ApprovalDeadline()
+  #expect(deadline.summary("sign") == nil)
+  deadline.approved(at: start, minutes: 1)
+  let entry = try #require(
+    deadline.summary("decrypt", at: start.advanced(by: .seconds(30)), wall: wall))
+  #expect(entry.purpose == "decrypt")
+  #expect(entry.expires == wall.addingTimeInterval(30))
+  #expect(deadline.summary("decrypt", at: start.advanced(by: .seconds(60)), wall: wall) == nil)
+  #expect(deadline.end == start.advanced(by: .seconds(60)))
+}

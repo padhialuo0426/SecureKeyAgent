@@ -45,7 +45,7 @@ struct DesktopGrant {
     guard
       let entry = try KeyManagerCLI.inventory().keys.first(where: {
         $0.policyGroup == group && $0.policyName == name && $0.fingerprint == args[2]
-      }), entry.provider != .enclave
+      }), entry.provider != .enclave, !entry.isRevoked
     else { throw Failure("Key not available for unattended use") }
     let grant = Self(fingerprint: entry.fingerprint, persistent: args[3] == "persistent")
     if group == "job" {

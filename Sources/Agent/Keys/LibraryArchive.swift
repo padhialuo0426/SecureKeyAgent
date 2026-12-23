@@ -11,14 +11,8 @@ import Security
 /// The archive contains sealed SSH records, device-bound handles and GnuPG files.
 /// Grants, automation jobs, sockets, helper links and application settings never travel.
 enum LibraryArchive {
-  static let context = Data("SecureKeyAgent/local-library/v1".utf8)
   static let maxSize = 128 * 1024 * 1024
 
-  struct Container: Codable {
-    let version: Int
-    let protection: Envelope
-    let encrypted: Data
-  }
   struct Contents: Codable, Equatable {
     let records: [SSHRecord]
     let files: [String: Data]
@@ -40,7 +34,7 @@ enum LibraryArchive {
         of: /named-ssh\/[a-z0-9_][a-z0-9_-]{0,47}\/(identity|identity\.pub|envelope)/) != nil
   }
 
-  private static func read(_ file: URL) throws -> Data {
+  static func read(_ file: URL) throws -> Data {
     let fd = open(file.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
     try require(fd >= 0, "Cannot read library file")
     let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -55,20 +49,50 @@ enum LibraryArchive {
     return bytes
   }
 
-  private static func capture() throws -> Contents {
+  static func capture(portable: Bool = false) throws -> Contents {
     let state = try KeyManagerCLI.inventory()
     try require(
       state.warnings.isEmpty && !state.keys.isEmpty, "Resolve library warnings before backup")
+    let selected = state.keys.filter { !portable || $0.portableSoftware }
+    try require(!selected.isEmpty, "No supported software keys")
     try require(
-      !state.keys.contains { $0.level == "deny" || $0.protection == "job" },
+      !selected.contains { $0.level == "deny" || $0.protection == "job" },
       "A blocked key or automation job prevents a complete personal backup")
-    let records = try SSHKeychain.names().map { try SSHKeychain.read($0) }
+    let records = try SSHKeychain.names().map { try SSHKeychain.read($0) }.filter { record in
+      !portable || selected.contains { $0.protection == "ssh" && $0.name == record.identity.name }
+    }
+    let named = Set(selected.filter { $0.protection == "named" }.map(\.name))
+    let imported = Set(records.map { "ssh-public/" + $0.identity.name + ".pub" })
+    let hasLocal = selected.contains { $0.protection == "local" }
+    let hasGPG = selected.contains { $0.provider == .gpg }
+    let allowedSecrets =
+      portable && hasGPG
+      ? Set(try GPGKey.list().flatMap(\.grips).map { "gpg/private-keys-v1.d/" + $0 + ".key" }) : []
+    let allowedRevocations = Set(
+      selected.filter { $0.provider == .gpg && $0.parent == nil }.map {
+        "gpg/openpgp-revocs.d/" + $0.fingerprint + ".rev"
+      })
+    func included(_ path: String) -> Bool {
+      guard portable else { return true }
+      if path == "named-ssh" || path == "ssh-public" { return true }
+      if path.hasPrefix("named-ssh/") {
+        return named.contains(String(path.split(separator: "/")[1]))
+      }
+      if path.hasPrefix("ssh-public/") { return imported.contains(path) }
+      if ["identity", "identity.pub", "SSH.json"].contains(path) { return hasLocal }
+      if path.hasPrefix("gpg/private-keys-v1.d/") { return allowedSecrets.contains(path) }
+      if path.hasPrefix("gpg/openpgp-revocs.d/") { return allowedRevocations.contains(path) }
+      return hasGPG
+        && (path == "GPG.json" || path == "gpg"
+          || (path.hasPrefix("gpg/") && !["gpg/trustdb.gpg", "gpg/tofu.db"].contains(path)))
+    }
     var files = [String: Data]()
     var size = 0
     func collect(_ directory: URL, _ prefix: String) throws {
       try secureDirectory(directory)
       for leaf in try fm.contentsOfDirectory(atPath: directory.path) {
         let relative = prefix + leaf
+        guard included(relative) else { continue }
         let url = directory.appendingPathComponent(leaf)
         if [
           "named-ssh", "ssh-public", "enclave", "gpg", "gpg/private-keys-v1.d",
@@ -96,12 +120,12 @@ enum LibraryArchive {
         files["GPG.json"] != nil && files["gpg/pubring.kbx"] != nil, "Incomplete GPG library")
     }
     return Contents(
-      records: records, files: files, fingerprints: state.keys.map(\.fingerprint).sorted())
+      records: records, files: files, fingerprints: selected.map(\.fingerprint).sorted())
   }
 
   // Build a public-only keybox containing one certificate, including the
   // primary for a selected subkey. No secret key material enters this folder.
-  private static func publicBox(_ key: KeyInfo) throws -> Data {
+  static func publicBox(_ key: KeyInfo) throws -> Data {
     let dir = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try require(mkdir(dir.path, 0o700) == 0, "Cannot prepare public certificate")
     defer { try? fm.removeItem(at: dir) }
@@ -117,7 +141,7 @@ enum LibraryArchive {
     return try read(dir.appendingPathComponent("pubring.kbx"))
   }
 
-  private static func single(_ selection: KeyInfo, publicBox: Data?) throws -> Contents {
+  static func single(_ selection: KeyInfo, publicBox: Data?) throws -> Contents {
     let keys = try KeyManagerCLI.inventory().keys
     guard
       let item = keys.first(where: {
@@ -155,54 +179,7 @@ enum LibraryArchive {
     }
     return Contents(records: records, files: files, fingerprints: fingerprints)
   }
-  static func save(_ path: String, selection: KeyInfo? = nil) throws {
-    let target = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
-    try require(
-      !target.path.hasPrefix(vault.resolvingSymlinksInPath().path + "/"),
-      "Choose a destination outside the library")
-    try lock("gpg-client") {
-      let rules = try PolicyStore.load()
-      let protection = try Envelope.fileProtection()
-      let reason = PromptLanguage.current.text(
-        "back up this Mac’s keys", "备份本机密钥", "備份本機金鑰", "この Mac の鍵をバックアップ", "이 Mac의 키 백업")
-      let selectedLabel = selection.map { " · " + $0.name + " · " + $0.fingerprint } ?? ""
-      let key = try protection.unlockFile(
-        reason: reason + selectedLabel + " · " + target.path, binding: context)
-      let box = try selection.flatMap { $0.provider == .gpg ? try publicBox($0) : nil }
-      func snapshot() throws -> Contents {
-        if let selection { return try single(selection, publicBox: box) }
-        return try capture()
-      }
-      let contents = try snapshot()
-      let encoder = PropertyListEncoder()
-      encoder.outputFormat = .binary
-      let bytes = try encoder.encode(contents)
-      guard let encrypted = try AES.GCM.seal(bytes, using: key, authenticating: context).combined
-      else {
-        throw Failure("Could not seal backup")
-      }
-      let archive = try encoder.encode(
-        Container(version: 1, protection: protection, encrypted: encrypted))
-      try require(
-        archive.count <= maxSize && (try snapshot()) == contents, "Library changed during backup")
-      try PolicyStore.check(rules)
-      try SSHExport.withDestination(target.path) { _, write in try archive.withUnsafeBytes(write) }
-      try require(read(target) == archive, "Backup read-back failed")
-    }
-  }
-
-  static func restore(_ path: String) throws {
-    let archive = try PropertyListDecoder().decode(
-      Container.self, from: read(URL(fileURLWithPath: path)))
-    try require(
-      archive.version == 1 && archive.protection.deviceOwner == true, "Unsupported backup")
-    let reason = PromptLanguage.current.text(
-      "restore this Mac’s keys without access rules", "恢复本机密钥，不恢复访问规则", "還原本機金鑰，不還原存取政策",
-      "アクセス設定を除き鍵を復元", "접근 규칙 없이 키 복원")
-    let key = try archive.protection.unlockFile(reason: reason, binding: context)
-    let bytes = try AES.GCM.open(
-      AES.GCM.SealedBox(combined: archive.encrypted), using: key, authenticating: context)
-    let contents = try PropertyListDecoder().decode(Contents.self, from: bytes)
+  static func restoreContents(_ contents: Contents) throws {
     try require(
       contents.files.keys.allSatisfy(accepted) && !contents.fingerprints.isEmpty,
       "Invalid library contents")
@@ -220,7 +197,7 @@ enum LibraryArchive {
       present.removeAll { $0 == "fixture-approved" }
     #endif
     try require(
-      present.allSatisfy { $0.hasSuffix(".lock") || $0 == ".DS_Store" }
+      present.allSatisfy { $0.hasSuffix(".lock") || $0 == ".DS_Store" || $0 == "activity" }
         && (try SSHKeychain.names()).isEmpty && (try PolicyStore.load()) == PolicyStore.initial(),
       "Restore requires an empty library and stopped services")
     var added = [SSHRecord]()

@@ -1,3 +1,4 @@
+import KeyModel
 // SPDX-License-Identifier: Apache-2.0
 import SwiftUI
 
@@ -6,7 +7,38 @@ struct AboutCommands: Commands {
   var body: some Commands {
     CommandGroup(replacing: .appInfo) {
       Button(AboutView.title) { openWindow(id: "about") }
+      if ManagerBuild.production {
+        Button(UpdateView.check) {
+          openWindow(id: "updates")
+          Task { await UpdateCenter.shared.check(manual: true) }
+        }
+      }
     }
+  }
+}
+
+/// Read the compiled artwork directly. The system app icon can still point
+/// to a previous release after an in-place upgrade.
+struct BundledAppIcon: View {
+  let size: CGFloat
+
+  static func load(from bundle: Bundle) -> NSImage? {
+    guard let url = bundle.url(forResource: "Keys", withExtension: "icns") else { return nil }
+    return NSImage(contentsOf: url)
+  }
+
+  private static let artwork = load(from: .main)
+
+  var body: some View {
+    Group {
+      if let image = Self.artwork {
+        Image(nsImage: image).resizable().scaledToFit()
+      } else {
+        Image(systemName: "key.fill").resizable().scaledToFit().foregroundStyle(.secondary)
+      }
+    }
+    .frame(width: size, height: size)
+    .accessibilityHidden(true)
   }
 }
 
@@ -16,7 +48,8 @@ struct AboutView: View {
       "About SecureKeyAgent", "关于 SecureKeyAgent", "關於 SecureKeyAgent",
       "SecureKeyAgent について", "SecureKeyAgent 정보")
   }
-  static let repository = URL(string: "https://github.com/padhialuo0426/SecureKeyAgent")!
+  static let repository = GitHubRelease.website
+  @Environment(\.openWindow) private var openWindow
   @ViewState private var showingLicense = false
   static let release =
     Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev"
@@ -29,8 +62,7 @@ struct AboutView: View {
 
   var body: some View {
     VStack(spacing: 12) {
-      Image(nsImage: NSApplication.shared.applicationIconImage)
-        .resizable().frame(width: 96, height: 96).accessibilityHidden(true)
+      BundledAppIcon(size: 96)
       Text("SecureKeyAgent").font(.largeTitle.bold())
       Text(version).foregroundStyle(.secondary).textSelection(.enabled)
       Text(
@@ -40,6 +72,12 @@ struct AboutView: View {
           "Mac で SSH、OpenPGP、Secure Enclave の鍵を管理", "Mac용 SSH, OpenPGP 및 Secure Enclave 키 관리")
       )
       .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+      if ManagerBuild.production {
+        Button(UpdateView.check, systemImage: "arrow.down.circle") {
+          openWindow(id: "updates")
+          Task { await UpdateCenter.shared.check(manual: true) }
+        }.buttonStyle(.bordered)
+      }
       Divider().padding(.vertical, 4)
       Link(destination: Self.repository) {
         Label("GitHub · padhialuo0426/SecureKeyAgent", systemImage: "arrow.up.right.square")

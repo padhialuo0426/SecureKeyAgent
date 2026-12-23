@@ -70,7 +70,7 @@ struct PolicyActions: View {
     if let group = key.policyGroup, let name = key.policyName {
       Button(policyName("auto") + "…", systemImage: "lock.open.fill") {
         store.confirm(.temporary, key: key)
-      }
+      }.disabled(key.isRevoked)
       let levels =
         group == "job"
         ? ["deny"] : (key.supportsSession ? ["session", "always", "deny"] : ["always", "deny"])
@@ -95,13 +95,8 @@ struct PolicyActions: View {
   }
 }
 
-// Style the menu button itself so macOS cannot replace the warning colors
-// with the standard bordered menu's foreground and disclosure indicator.
-private struct UnattendedMenuStyle: ButtonStyle {
-  @Environment(\.colorScheme) private var scheme
-  @Environment(\.colorSchemeContrast) private var contrast
-  @Environment(\.isEnabled) private var enabled
-  private var gold: Color {
+extension Color {
+  static func unattended(scheme: ColorScheme, contrast: ColorSchemeContrast) -> Color {
     if scheme == .dark {
       return contrast == .increased
         ? Color(red: 1, green: 0.91, blue: 0.51) : Color(red: 1, green: 0.82, blue: 0.29)
@@ -109,6 +104,16 @@ private struct UnattendedMenuStyle: ButtonStyle {
     return contrast == .increased
       ? Color(red: 0.35, green: 0.22, blue: 0) : Color(red: 0.47, green: 0.32, blue: 0)
   }
+
+}
+
+// Style the menu button itself so macOS cannot replace the warning colors
+// with the standard bordered menu's foreground and disclosure indicator.
+private struct UnattendedMenuStyle: ButtonStyle {
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.isEnabled) private var enabled
+  private var gold: Color { .unattended(scheme: scheme, contrast: contrast) }
 
   private var fill: Color {
     scheme == .dark

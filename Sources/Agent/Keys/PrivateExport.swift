@@ -8,7 +8,7 @@ import Foundation
 
 enum PrivateExport {
   static func main(_ args: [String]) throws {
-    guard args.count == 4 || args.count == 5,
+    guard args.count == 5, args[0] == "plaintext",
       let key = try KeyManagerCLI.inventory().keys.first(where: {
         $0.id == args[1] && $0.fingerprint == args[2]
       }),
@@ -26,9 +26,6 @@ enum PrivateExport {
       folder.path != vault.resolvingSymlinksInPath().path
         && !folder.path.hasPrefix(vault.resolvingSymlinksInPath().path + "/"),
       "Save outside the active library")
-    if args[0] == "database" {
-      return try LibraryArchive.save(path.path, selection: key)
-    }
     try SSHExport.withDestination(path.path) { destination, write in
       let rules = try PolicyStore.load()
       func save(_ bytes: UnsafeMutableRawBufferPointer) throws {

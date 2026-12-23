@@ -43,6 +43,7 @@ enum KeyManagerCLI {
         KeyInfo(
           kind + ":" + id.name, .ssh, id.name, names[id.algorithm] ?? id.algorithm, id.fingerprint,
           ["sign", "auth"], kind, level.rawValue, policyGroup: kind, policyName: id.name))
+      keys[keys.count - 1].activityTag = ActivityLog.tag(id.fingerprint)
     }
     do {
       for name in try SSHKeychain.names() {
@@ -108,22 +109,38 @@ enum KeyManagerCLI {
         else { return [] }
         return Set(reply.split(separator: "\n").map(String.init))
       }
+      func sessions(_ gpg: Bool) -> LiveSessions {
+        guard fm.fileExists(atPath: TemporaryGrants.path(gpg)) else { return [:] }
+        do {
+          let response = try TemporaryGrants.request(gpg, "sessions")
+          return try JSONDecoder().decode(LiveSessions.self, from: Data(response.utf8))
+        } catch {
+          warnings.append((gpg ? "GPG" : "SSH") + " · Session status unavailable")
+          return [:]
+        }
+      }
+      let sshSessions = sessions(false)
+      let gpgSessions = sessions(true)
       let served = query(false, "targets")
       let active = query(false, "list")
       let gpgRunning = fm.fileExists(atPath: TemporaryGrants.path(true))
       let gpgActive = query(true, "list")
-      let metadata = gpgActive.isEmpty ? [] : (try? GPGKey.list()) ?? []
+      let metadata = gpgActive.isEmpty && gpgSessions.isEmpty ? [] : (try? GPGKey.list()) ?? []
       for i in keys.indices {
         let key = keys[i]
         if key.provider == .gpg {
           keys[i].temporaryAvailable = gpgRunning
           if let record = metadata.first(where: { $0.fingerprint == key.fingerprint }) {
+            if key.level == "session" {
+              keys[i].sessions = gpgSessions[record.grips.joined(separator: "+")]
+            }
             keys[i].temporaryGrant =
               key.level != "deny" && gpgActive.contains(record.grips.joined(separator: "+"))
           }
         } else if key.provider == .ssh {
           let target =
             key.protection == "local" ? "local/identity" : key.protection + "/" + key.fingerprint
+          if key.level == "session" { keys[i].sessions = sshSessions[target] }
           keys[i].temporaryAvailable = served.contains(target)
           keys[i].temporaryGrant = key.level != "deny" && active.contains(target)
         }

@@ -26,6 +26,7 @@ esac
 app=".build/$name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 install -m 644 LICENSE "$app/Contents/Resources/LICENSE.txt"
+install -m 644 Sources/ThirdParty/Argon2/LICENSE "$app/Contents/Resources/Argon2-LICENSE.txt"
 install -m 644 NOTICE "$app/Contents/Resources/NOTICE.txt"
 install -m 700 "$bin/KeyManager" "$app/Contents/MacOS/KeyManager"
 target="$app/Contents/Helpers/$helper"
@@ -34,6 +35,7 @@ install -m 700 "$bin/SecureKeyAgent" "$target"
 # SwiftPM retains the unstripped products for local debugging.
 /usr/bin/strip -S "$app/Contents/MacOS/KeyManager" "$target"
 if [ "$2" = manager ]; then
+  install -m 644 Resources/Updates/allowed_signers "$app/Contents/Resources/UpdateSigners"
   agents="$app/Contents/Library/LaunchAgents"
   mkdir -p "$agents"
   for file in Resources/LaunchAgents/*.plist; do
@@ -53,8 +55,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>KeyManager</string>
 <key>CFBundleName</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$identifier</string>
-<key>CFBundleVersion</key><string>5</string>
-<key>CFBundleShortVersionString</key><string>1.1.0</string>
+<key>CFBundleVersion</key><string>12</string>
+<key>CFBundleShortVersionString</key><string>1.3.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Keys</string>
 <key>CFBundleIconName</key><string>Keys</string>

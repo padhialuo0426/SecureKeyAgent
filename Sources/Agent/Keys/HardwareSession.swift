@@ -72,6 +72,7 @@ enum HardwareSession {
       try require(item(id, fingerprint: fingerprint).handle == key.handle, "Hardware key changed")
     }
     try validate()
+    if !resume { ActivityLog.record(.policy, success: true, key: fingerprint) }
     out("OK")
     while let line = readLine() {
       try validate()
@@ -79,15 +80,17 @@ enum HardwareSession {
       if command == ["check"] {
         try key.check(ctx: ctx)
       } else if command.count == 3, command[0] == "sign" {
-        let input = try Data(contentsOf: URL(fileURLWithPath: command[1]))
-        let output = URL(fileURLWithPath: command[2])
-        try require(!fm.fileExists(atPath: output.path), "Refusing to overwrite signature")
-        ctx.localizedReason = TouchIDPrompt.file(input.count, KeyManagerCLI.fingerprint(input))
-          .reason()
-        let sig = try key.sign(input, ctx: ctx)
-        try key.verify(sig, message: input)
-        try validate()
-        try sig.write(to: output, options: .withoutOverwriting)
+        try ActivityLog.track(.deviceSign, key: fingerprint) {
+          let input = try Data(contentsOf: URL(fileURLWithPath: command[1]))
+          let output = URL(fileURLWithPath: command[2])
+          try require(!fm.fileExists(atPath: output.path), "Refusing to overwrite signature")
+          ctx.localizedReason = TouchIDPrompt.file(input.count, KeyManagerCLI.fingerprint(input))
+            .reason()
+          let sig = try key.sign(input, ctx: ctx)
+          try key.verify(sig, message: input)
+          try validate()
+          try sig.write(to: output, options: .withoutOverwriting)
+        }
       } else if command != ["status"] {
         throw Failure("Unknown hardware operation")
       }

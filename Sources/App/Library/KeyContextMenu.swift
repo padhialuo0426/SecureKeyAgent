@@ -23,9 +23,18 @@ struct KeyContextMenu: View {
     ) {
       store.exportKey(key)
     }
-    Button(PrivateExportView.title, systemImage: "key") { store.exporting = key }
-      .disabled(!key.canExportPrivate)
-    if key.provider == .gpg && key.parent == nil {
+    if key.provider == .ssh || key.hardwareBound {
+      Button(PrivateExportView.title, systemImage: "key") { store.exporting = key }
+        .disabled(!key.canExportPlaintext)
+    }
+    if key.provider == .ssh {
+      Button(Library.krlTitle, systemImage: "doc.badge.minus") { store.exportKRL(key) }
+    }
+    if key.provider == .gpg && !key.isRevoked {
+      Divider()
+      CertificateActions(key: key, store: store)
+    }
+    if key.provider == .gpg && key.parent == nil && !key.isRevoked {
       Button(tr("Add Subkey…", "添加子密钥…", "新增子金鑰…", "副鍵を追加…", "하위 키 추가…"), systemImage: "plus") {
         store.draft = Draft(provider: .gpg, parent: key)
       }.disabled(key.level == "deny" || key.hasPrivateMaterial == false)
@@ -42,6 +51,11 @@ struct KeyContextMenu: View {
         store.file(key, sign: true)
       }.disabled(key.level == "deny" || key.hasPrivateMaterial == false)
       Button(tr("Verify…", "验签…", "驗證簽章…", "署名を検証…", "서명 확인…")) { store.file(key, sign: false) }
+    }
+    if key.canRotate {
+      Button(RotationPlan.title, systemImage: "arrow.triangle.2.circlepath") {
+        store.rotation = RotationPlan(old: key)
+      }
     }
     if key.policyGroup != nil {
       Divider()

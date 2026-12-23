@@ -62,6 +62,18 @@ final class SigningPool: @unchecked Sendable {
   private var workers = [SigningScope: SigningWorker]()
   private var busy = Set<SigningScope>()
   private var current: SigningWindow?
+  func sessionSummary() -> LiveSessions {
+    prune()
+    var result = LiveSessions()
+    mutex.withLock {
+      for (scope, worker) in workers {
+        if let item = worker.deadline.summary("sign") {
+          result["ssh/" + KeyManagerCLI.fingerprint(scope.key), default: []].append(item)
+        }
+      }
+    }
+    return result
+  }
   func prune() {
     grants.prune()
     if mutex.withLock({ workers.isEmpty && busy.isEmpty }) { return }

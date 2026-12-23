@@ -16,11 +16,15 @@ struct Generator: View {
     self.store = store
     self.draft = draft
     _provider = State(initialValue: draft.provider)
-    _usage = State(initialValue: draft.parent == nil ? "cert,sign" : "encr")
+    let prior = draft.rotating?.roles.joined(separator: ",")
+    _usage = State(initialValue: prior ?? (draft.parent == nil ? "cert,sign" : "encr"))
   }
   var algorithms: [Algorithm] {
     store.algorithms(provider).filter { a in
-      provider != .gpg
+      if let old = draft.rotating, provider == .enclave {
+        return Set(old.roles).isSubset(of: a.roles)
+      }
+      return provider != .gpg
         || (draft.parent == nil || draft.parent?.ietfPrimary == a.ietf)
           && (usage != "cert,encr" || a.id == "rsa")
           && usage.split(separator: ",").allSatisfy { a.roles.contains(String($0)) }
@@ -89,7 +93,7 @@ struct Generator: View {
       } else {
         Picker(tr("Provider", "密钥类型", "金鑰類型", "種類", "유형"), selection: $provider) {
           ForEach(KeyModel.Provider.allCases) { p in Text(p.title).tag(p) }
-        }.labelsHidden().pickerStyle(.segmented)
+        }.labelsHidden().pickerStyle(.segmented).disabled(draft.rotating != nil)
           .onChange(of: provider) {
             name = ""
             choice = ""
@@ -124,7 +128,7 @@ struct Generator: View {
                   use.split(separator: ",").map { roleName(String($0)) }.joined(separator: " + ")
                 ).tag(use)
               }
-            }.labelsHidden().onChange(of: usage) {
+            }.labelsHidden().disabled(draft.rotating != nil).onChange(of: usage) {
               choice = ""
               size = 0
             }

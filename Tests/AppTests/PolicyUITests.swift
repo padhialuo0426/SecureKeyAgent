@@ -67,7 +67,7 @@ private func demo(_ group: String, _ identity: String, parent: String? = nil) ->
     ])
   let gpg = demo("gpg", "gpg-key")
   #expect(gpg.canExportPrivate && !gpg.canExportPlaintext)
-  #expect(gpg.exportArguments(plain: false, confirmation: "", path: "out") != nil)
+  #expect(gpg.exportArguments(plain: false, confirmation: "", path: "out") == nil)
   let fido = KeyInfo(
     "named:fido", .ssh, "FIDO", "Ed25519 · FIDO", "fido", ["sign"], "named", "always")
   var blocked = rsa
@@ -77,4 +77,17 @@ private func demo(_ group: String, _ identity: String, parent: String? = nil) ->
     #expect(item.exportArguments(plain: false, confirmation: "", path: "out") == nil)
     #expect(item.exportArguments(plain: true, confirmation: "EXPORT PLAINTEXT", path: "out") == nil)
   }
+}
+
+@Test func reviewSeparatesDeletionFromCertificateRevocation() {
+  let owner = demo("gpg", "12345678")
+  let sub = demo("gpg", "87654321", parent: owner.fingerprint)
+  let action = CertificateReview(.revoke, key: owner, keys: [sub, owner])
+  #expect(action.arguments(value: "2", input: "12345678") == nil)
+  #expect(
+    action.arguments(value: "2", input: "REVOKE 12345678") == [
+      "_certificate", "revoke", "12345678", "12345678", "2", "REVOKE 12345678", "87654321",
+    ])
+  let export = CertificateReview(.export, key: owner, keys: [owner, sub])
+  #expect(export.arguments(value: "certificate.asc", input: "REVOKE 12345678") == nil)
 }

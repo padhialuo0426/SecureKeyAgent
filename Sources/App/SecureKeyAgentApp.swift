@@ -3,15 +3,30 @@ import KeyModel
 import SwiftUI
 
 @main struct KeyManagerApp: App {
+  @Environment(\.openWindow) private var openWindow
+  private let updates = UpdateCenter.shared
   var body: some Scene {
     Window("SecureKeyAgent", id: "library") {
       LibraryAccess().frame(minWidth: 860, minHeight: 555)
+        .disabled(updates.busy)
+        .onChange(of: updates.showWindow) {
+          if updates.showWindow {
+            openWindow(id: "updates")
+            updates.showWindow = false
+          }
+        }
         .onAppear {
+          updates.start()
           NSApp.setActivationPolicy(.regular)
           NSApp.activate(ignoringOtherApps: true)
         }
     }.defaultSize(width: 1010, height: 680)
       .commands { AboutCommands() }
+    #if SECURE_KEY_MANAGER && !INTEGRATION_FIXTURE
+      Window(UpdateView.title, id: "updates") { UpdateView(center: updates) }
+        .windowResizability(.contentSize)
+        .restorationBehavior(.disabled)
+    #endif
     Window(AboutView.title, id: "about") { AboutView() }
       .windowResizability(.contentSize)
       .restorationBehavior(.disabled)
@@ -90,6 +105,7 @@ struct LibraryView: View {
         } else {
           KeyBrowser(store: store)
         }
+        OverviewAlerts(store: store)
         if store.busy || !store.notice.isEmpty || store.inventory?.warnings.isEmpty == false {
           Divider()
           HStack {
@@ -121,8 +137,16 @@ struct LibraryView: View {
       )
       .toolbar {
         if let inventory = store.inventory {
-          BackupMenu(store: store)
+          Button(BackupSheet.title, systemImage: "externaldrive.badge.timemachine") {
+            store.showBackup = true
+          }.help(BackupSheet.title)
+          Button(SSHImportView.title, systemImage: "square.and.arrow.down") {
+            store.importing = true
+          }.help(SSHImportView.title)
           AccessMenu(store: store, inventory: inventory)
+          Button(ActivityView.title, systemImage: "clock.arrow.circlepath") {
+            store.activity = true
+          }.help(ActivityView.title)
         }
         Button {
           store.refresh()
@@ -138,7 +162,19 @@ struct LibraryView: View {
       }
     }
     .disabled(store.busy)
-    .onAppear { store.refresh() }
+    .onAppear {
+      UpdateCenter.shared.library = store
+      store.refresh()
+    }
+    .onChange(of: UpdateCenter.shared.restoring) {
+      if !UpdateCenter.shared.restoring { store.refresh() }
+    }
+    .sheet(item: $model.rotation) { RotationSheet(plan: $0, store: store) }
+    .sheet(isPresented: $model.showBackup) { BackupSheet(store: store) }
+    .sheet(isPresented: $model.activity) { ActivityView(store: store) }
+    .sheet(item: $model.certificateReview) { CertificateSheet(request: $0, store: store) }
+    .sheet(item: $model.overview) { LibraryOverview(store: store, tab: $0) }
+    .sheet(item: $model.inspection) { BackupReportView(result: $0) }
     .sheet(isPresented: $services, onDismiss: store.refresh) { ServicesView(store: store) }
     .sheet(isPresented: $model.importing) { SSHImportView(store: store) }
     .sheet(item: $model.exporting) { PrivateExportView(key: $0, store: store) }
@@ -207,15 +243,9 @@ struct Inspector: View {
         Divider()
         Text(key.roles.map(roleName).joined(separator: "  ·  ")).font(.headline)
         if key.provider == .gpg {
-          Text(
-            (key.parent == nil
-              ? tr("Primary key", "主密钥", "主金鑰", "主鍵", "기본 키")
-              : tr("Subkey", "子密钥", "子金鑰", "副鍵", "하위 키")) + "  ·  "
-              + (key.expires.map {
-                Date(timeIntervalSince1970: Double($0)).formatted(
-                  date: .abbreviated, time: .omitted)
-              } ?? tr("No expiry", "永不过期", "永不過期", "無期限", "만료 없음"))
-          ).foregroundStyle(.secondary)
+          TimelineView(.periodic(from: .now, by: 60)) { clock in
+            ExpiryLabel(key: key, now: clock.date)
+          }
           if let owner = key.parent {
             Button("↳ " + String(owner.suffix(16))) {
               store.search = ""
@@ -244,6 +274,11 @@ struct Inspector: View {
           Text(sshSource(key.protection)).foregroundStyle(.secondary)
         }
         PolicyControl(key: key, store: store)
+        if key.canRotate {
+          Button(RotationPlan.title, systemImage: "arrow.triangle.2.circlepath") {
+            store.rotation = RotationPlan(old: key)
+          }.buttonStyle(.bordered)
+        }
         Divider()
         ViewThatFits(in: .horizontal) {
           HStack { exportButtons }
@@ -255,7 +290,19 @@ struct Inspector: View {
         if key.hardwareBound {
           Label(PrivateExportView.unavailable, systemImage: "info.circle").font(.callout)
         }
-        if key.provider == .gpg && key.parent == nil {
+        if key.provider == .ssh {
+          Button(Library.krlTitle, systemImage: "doc.badge.minus") { store.exportKRL(key) }
+            .buttonStyle(.bordered)
+        }
+        if key.provider == .gpg && !key.isRevoked {
+          Menu(
+            tr("Manage Certificate", "管理证书", "管理憑證", "証明書を管理", "인증서 관리"),
+            systemImage: "checkmark.seal"
+          ) {
+            CertificateActions(key: key, store: store)
+          }.menuStyle(.button).fixedSize()
+        }
+        if key.provider == .gpg && key.parent == nil && !key.isRevoked {
           Button(tr("Add Subkey…", "添加子密钥…", "新增子金鑰…", "副鍵を追加…", "하위 키 추가…")) {
             store.draft = Draft(provider: .gpg, parent: key)
           }.buttonStyle(.bordered).disabled(key.level == "deny" || key.hasPrivateMaterial == false)
@@ -288,8 +335,10 @@ struct Inspector: View {
     Button(tr("Export Public Key…", "导出公钥…", "匯出公開金鑰…", "公開鍵を書き出す…", "공개 키 내보내기…")) {
       store.exportKey(key)
     }.buttonStyle(.borderedProminent).tint(.slateAccent).controlSize(.large).fixedSize()
-    Button(PrivateExportView.title) { store.exporting = key }
-      .buttonStyle(.bordered).controlSize(.large).disabled(!key.canExportPrivate).fixedSize()
+    if key.provider == .ssh || key.hardwareBound {
+      Button(PrivateExportView.title) { store.exporting = key }
+        .buttonStyle(.bordered).controlSize(.large).disabled(!key.canExportPlaintext).fixedSize()
+    }
   }
 
 }

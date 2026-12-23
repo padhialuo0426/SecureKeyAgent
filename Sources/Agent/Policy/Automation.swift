@@ -126,7 +126,10 @@ final class TemporaryGrants: @unchecked Sendable {
     guard answer.first == 6 else { throw Failure("Automatic approval refused") }
     return String(decoding: answer.dropFirst(), as: UTF8.self)
   }
-  func listen(allowed: [SSHIdentity] = [], file: SSHIdentity? = nil, local: Bool = false) throws
+  func listen(
+    allowed: [SSHIdentity] = [], file: SSHIdentity? = nil, local: Bool = false,
+    sessions: @escaping @Sendable () -> LiveSessions = { [:] }
+  ) throws
     -> AgentSocket
   {
     let path = Self.path(gpg)
@@ -151,7 +154,9 @@ final class TemporaryGrants: @unchecked Sendable {
         }
         DispatchQueue.global().async {
           defer { slots.signal() }
-          do { try server.handle(c, allowed: allowed, file: file, local: local) } catch {
+          do {
+            try server.handle(c, allowed: allowed, file: file, local: local, sessions: sessions)
+          } catch {
             try? c.sendPacket(Data([5]))
           }
         }
@@ -159,13 +164,20 @@ final class TemporaryGrants: @unchecked Sendable {
     }
     return socket
   }
-  private func handle(_ c: AgentSocket, allowed: [SSHIdentity], file: SSHIdentity?, local: Bool)
+  private func handle(
+    _ c: AgentSocket, allowed: [SSHIdentity], file: SSHIdentity?, local: Bool,
+    sessions: () -> LiveSessions
+  )
     throws
   {
     guard let peer = SigningPeer(c), peer.isCurrent, try peer.identity.matchesCurrentBuild() else {
       throw Failure("Unexpected policy caller")
     }
     let request = String(decoding: try c.packet(timeout: 3), as: UTF8.self)
+    if request == "sessions" {
+      try c.sendPacket(Data([6]) + JSONEncoder().encode(sessions()))
+      return
+    }
     if request == "targets" {
       let names =
         allowed.map(\.target) + (file.map { [local ? "local/identity" : $0.namedTarget] } ?? [])
@@ -191,6 +203,7 @@ final class TemporaryGrants: @unchecked Sendable {
     let binding: Data
     if gpg {
       let item = try GPGKey.resolve(requested)
+      try require(!item.revoked, "Revoked GPG key")
       try rules.requireUsable(item.target, grips: item.grips)
       key = item.grips.joined(separator: "+")
       label = "GPG " + item.fingerprint

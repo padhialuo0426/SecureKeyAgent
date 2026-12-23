@@ -47,13 +47,21 @@ public struct KeyInfo: Codable, Identifiable, Sendable {
   public let expires: Int?
   public let protection: String
   public var level: String
+  public var revoked: Bool?
+  public var revocationCertificate: Bool?
+  public var isRevoked: Bool { revoked == true }
   public var hasPrivateMaterial: Bool?
+  public var activityTag: String?
+  public var sessions: [AccessSession]?
   public var temporaryGrant: Bool?
   public var temporaryAvailable: Bool?
   public var supportsSession: Bool {
     ["ssh", "named", "local", "gpg"].contains(protection)
   }
   public var hardwareBound: Bool { provider == .enclave || algorithm.contains("FIDO") }
+  public var portableSoftware: Bool {
+    !hardwareBound && ["ssh", "named", "local", "gpg"].contains(protection)
+  }
   public var canExportPrivate: Bool {
     !hardwareBound && hasPrivateMaterial != false && level != "deny"
       && ["ssh", "named", "local", "gpg"].contains(protection)
@@ -65,7 +73,7 @@ public struct KeyInfo: Codable, Identifiable, Sendable {
       guard canExportPlaintext, confirmation == "EXPORT PLAINTEXT" else { return nil }
       return ["_export", "plaintext", id, fingerprint, path, confirmation]
     }
-    return ["_export", "database", id, fingerprint, path]
+    return nil
   }
   public let policyGroup: String?
   public let policyName: String?
@@ -88,6 +96,26 @@ public struct KeyInfo: Codable, Identifiable, Sendable {
     self.policyGroup = policyGroup
     self.policyName = policyName
     self.formatID = formatID
+  }
+}
+public struct AccessSession: Codable, Sendable, Equatable {
+  public let purpose: String
+  public let expires: Date
+  public init(purpose: String, expires: Date) {
+    self.purpose = purpose
+    self.expires = expires
+  }
+}
+
+public struct BackupReport: Codable, Sendable {
+  public var portable: Bool?
+  public let privateKeys: [String]
+  public let publicOnly: [String]
+  public let deviceBound: [String]
+  public init(privateKeys: [String], publicOnly: [String], deviceBound: [String]) {
+    self.privateKeys = privateKeys.sorted()
+    self.publicOnly = publicOnly.sorted()
+    self.deviceBound = deviceBound.sorted()
   }
 }
 public struct Inventory: Codable, Sendable {
@@ -219,4 +247,64 @@ public enum BackgroundAgent: String, CaseIterable, Identifiable, Sendable {
   public var id: String { rawValue }
   public var label: String { "local.SecureKeyAgent.manager." + rawValue }
   public var socket: String { self == .ssh ? "agent.sock" : "gpg/S.gpg-agent" }
+}
+
+public enum CertificateOperation: String, Sendable {
+  case revoke, expire, export
+  public static let expirationChoices = ["1m", "3m", "6m", "1y", "2y", "5y", "0"]
+  public static let reasonCodes = ["0", "1", "2", "3"]
+  public func challenge(_ fingerprint: String) -> String {
+    switch self {
+    case .revoke: "REVOKE " + fingerprint.suffix(8)
+    case .expire: ""
+    case .export: "EXPORT " + fingerprint.suffix(8)
+    }
+  }
+  public func available(for key: KeyInfo, in family: [KeyInfo]) -> Bool {
+    guard key.provider == .gpg, !key.isRevoked, key.level != "deny",
+      let primary = family.first(where: {
+        $0.provider == .gpg && $0.parent == nil && $0.fingerprint == (key.parent ?? key.fingerprint)
+      }),
+      primary.level != "deny", !primary.isRevoked
+    else { return false }
+    if self == .export { return key.parent == nil && primary.revocationCertificate == true }
+    return primary.hasPrivateMaterial == true
+  }
+}
+
+public struct ActivityEntry: Codable, Identifiable, Sendable {
+  public enum Action: String, Codable, CaseIterable, Sendable {
+    case sshSign, gpgSign, gpgDecrypt, deviceSign
+    case create, verify, importKey, publicExport, privateExport, delete, policy, lock
+    case revoke, expiry, revocationExport, backup, restore, inspect, portableBackup,
+      portableRestore, portableCheck
+    case rotateCheck, retire
+  }
+  public let id: UUID
+  public let time: Date
+  public let action: Action
+  public let success: Bool
+  public let keyTag: String?
+  public init(action: Action, success: Bool, keyTag: String? = nil) {
+    id = UUID()
+    time = .now
+    self.action = action
+    self.success = success
+    self.keyTag = keyTag
+  }
+}
+
+extension KeyInfo {
+  public var canRotate: Bool {
+    protection != "job" && level != "deny" && !isRevoked && hasPrivateMaterial != false
+  }
+  public func acceptsReplacement(_ next: KeyInfo, now: Date = .now) -> Bool {
+    guard canRotate, next.canRotate, next.id != id, next.fingerprint != fingerprint,
+      next.provider == provider, next.parent == parent,
+      Set(roles).isSubset(of: next.roles)
+    else { return false }
+    if let end = next.expires, end > 0, Double(end) <= now.timeIntervalSince1970 { return false }
+    if provider == .enclave { return next.protection == "enclave" }
+    return true
+  }
 }

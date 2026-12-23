@@ -23,14 +23,23 @@ func main(_ args: [String]) throws {
   if let last = args.last, ["--help", "-h"].contains(last) {
     return try Help.show(Array(args.dropLast()))
   }
+  try ActivityLog.track(ActivityLog.action(args)) { try dispatch(args) }
+}
+private func dispatch(_ args: [String]) throws {
   switch args.first {
+  case "_activity" where args.count == 1:
+    try secureDirectory(vault)
+    try KeyManagerCLI.printJSON(ActivityLog.read(in: ActivityLog.directory))
   case "completion" where args.count == 2: out(try Completion.script(args[1]))
 
-  case "_library" where args.count == 3 && args[1] == "backup": try LibraryArchive.save(args[2])
-  case "_library" where args.count == 3 && args[1] == "restore": try LibraryArchive.restore(args[2])
+  case "_rotation": try KeyRotation.main(Array(args.dropFirst()))
+  case "_backup": try BackupArchive.main(Array(args.dropFirst()))
   case "_service": try AgentService.main(Array(args.dropFirst()))
   case "keys": try KeyManagerCLI.main(Array(args.dropFirst()))
   case "_export": try PrivateExport.main(Array(args.dropFirst()))
+  case "_krl" where args.count == 4:
+    try SSHRevocation.export(args[1], fingerprint: args[2], path: args[3])
+  case "_certificate": try CertificateManagement.main(Array(args.dropFirst()))
   case "_delete": try KeyRemoval.main(Array(args.dropFirst()))
   case "_device": try HardwareSession.run(Array(args.dropFirst()))
   case "_grant": try DesktopGrant.apply(Array(args.dropFirst()))

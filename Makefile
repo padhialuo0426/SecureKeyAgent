@@ -13,6 +13,7 @@ dmg: app
 	sh Scripts/Release/package-dmg.sh "$(SIGN_IDENTITY)"
 
 release: dmg
+	sh Scripts/Release/sign-update.sh
 
 unit:
 	swift test
@@ -30,3 +31,11 @@ keychain: preview
 
 test-auth: preview
 	swift Tests/Integration/Keychain.swift --interactive
+
+.PHONY: sign-update
+sign-update:
+	sh Scripts/Release/sign-update.sh
+
+.PHONY: test-update
+test-update:
+	SKA_TEST_PACKAGED_UPDATE=1 swift test --filter packagedUpdateRoundTrip

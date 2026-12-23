@@ -25,6 +25,8 @@ if [ "$1" != "-" ]; then
 fi
 hdiutil verify "$image"
 sh Scripts/Checks/verify-dmg.sh "$image"
+# A signature for an earlier build of the same version must not be reused.
+rm -f "$out.update.md"
 mv "$image" "$out"
 (cd .build/dist && shasum -a 256 "$filename" > SHA256SUMS)
 printf '%s\n' "$out"

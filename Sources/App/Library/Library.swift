@@ -111,6 +111,9 @@ enum Backend {
     return url
   }
   static func call(_ args: [String]) async throws -> Data {
+    try await send(args, password: nil)
+  }
+  static func send(_ args: [String], password: String?) async throws -> Data {
     try await Task.detached(priority: .userInitiated) {
       let url = try checkedTool()
       let process = Process()
@@ -118,10 +121,24 @@ enum Backend {
       let errors = Pipe()
       process.executableURL = url
       process.arguments = args
-      process.standardInput = FileHandle.nullDevice
+      let input = password == nil ? nil : Pipe()
+      if let input {
+        process.standardInput = input
+      } else {
+        process.standardInput = FileHandle.nullDevice
+      }
       process.standardOutput = output
       process.standardError = errors
       process.environment = ["PATH": "/usr/bin:/bin:/opt/homebrew/bin", "HOME": NSHomeDirectory()]
+      if let input, let password {
+        // The passphrase is bounded well below the pipe capacity. Close the
+        // writer before starting the helper so early rejection cannot SIGPIPE.
+        guard password.utf8.count <= 1024 else { throw RequestError("Password too long") }
+        var bytes = Data(password.utf8)
+        defer { bytes.resetBytes(in: 0..<bytes.count) }
+        try input.fileHandleForWriting.write(contentsOf: bytes)
+        try input.fileHandleForWriting.close()
+      }
       try process.run()
       let log = Task.detached { errors.fileHandleForReading.readDataToEndOfFile() }
       let result = output.fileHandleForReading.readDataToEndOfFile()
@@ -141,6 +158,7 @@ struct Draft: Identifiable {
   let id = UUID()
   var provider: KeyModel.Provider
   var parent: KeyInfo?
+  var rotating: KeyInfo?
 }
 @MainActor @Observable final class Library {
   private let call: @Sendable ([String]) async throws -> Data
@@ -155,7 +173,43 @@ struct Draft: Identifiable {
   private let hardware = DeviceSessions()
   var pending: KeyAction?
   var exporting: KeyInfo?
+  var rotation: RotationPlan?
   var importing = false
+  var showBackup = false
+  var activity = false
+  func activityEntries() async throws -> [ActivityEntry] {
+    let data = try await call(["_activity"])
+    return try JSONDecoder().decode([ActivityEntry].self, from: data)
+  }
+  func backup(
+    _ mode: BackupMode, file: URL, password: String, confirmation: String, portable: Bool,
+    selected: KeyInfo?
+  ) {
+    run {
+      var args = ["_backup", mode.rawValue, file.path, confirmation]
+      if mode == .save {
+        args.append(portable ? "portable" : "local")
+        if let selected { args += [selected.id, selected.fingerprint] }
+      }
+      let result = try await Backend.send(args, password: password)
+      if mode == .inspect {
+        let report = try JSONDecoder().decode(BackupReport.self, from: result)
+        self.inspection = InspectionResult(
+          file: file, report: report, keys: self.keys, portable: report.portable == true)
+      } else {
+        if mode == .restore { try await self.reloadAfterChange() }
+        self.notice =
+          mode == .save
+          ? tr("Encrypted backup saved", "加密备份已保存", "加密備份已儲存", "暗号化バックアップを保存しました", "암호화 백업 저장됨")
+          : tr(
+            "Restored. Check fingerprints and set access policies.", "已恢复，请核对指纹并设置访问策略。",
+            "已還原，請核對指紋和存取政策。", "復元しました。指紋と設定を確認してください。", "복원됨. 지문과 정책을 확인하세요.")
+      }
+    }
+  }
+  var certificateReview: CertificateReview?
+  var overview: OverviewTab?
+  var inspection: InspectionResult?
   func confirm(_ kind: KeyAction.Kind, key: KeyInfo) {
     guard !busy else { return }
     selected = key.id
@@ -216,6 +270,7 @@ struct Draft: Identifiable {
   }
   func create(_ arguments: [String]) {
     guard !busy else { return }
+    let rotating = draft?.rotating
     draft = nil
     run {
       let reply = try await self.call(["keys"] + arguments)
@@ -232,6 +287,14 @@ struct Draft: Identifiable {
       self.search = ""
       self.filter = added.provider
       self.selected = added.id
+      if let rotating,
+        let old = self.keys.first(where: {
+          $0.id == rotating.id && $0.fingerprint == rotating.fingerprint
+        })
+      {
+        self.rotation = RotationPlan(
+          old: old, selected: old.acceptsReplacement(added) ? added.id : "")
+      }
       self.notice = tr("Key created", "密钥已生成", "已產生金鑰", "鍵を作成しました", "키 생성 완료")
     }
   }
@@ -270,7 +333,7 @@ struct Draft: Identifiable {
   func perform(_ args: [String]) {
     run {
       do { _ = try await self.call(args) } catch {
-        if args.first == "_delete" { try? await self.update() }
+        if args.first == "_delete" || args.first == "_certificate" { try? await self.update() }
         throw error
       }
       try await self.reloadAfterChange()
@@ -278,6 +341,12 @@ struct Draft: Identifiable {
         self.filter = .ssh
         self.search = ""
         self.selected = "ssh:" + args[2]
+      }
+      if args.first == "_certificate" && args[1] != "export" {
+        self.notice = tr(
+          "Certificate updated. Export the public key to share it.", "证书已更新，请导出公钥并分发。",
+          "憑證已更新，請匯出公鑰並分發。", "公開鍵を更新しました。共有してください。", "인증서 갱신 완료. 공개 키를 공유하세요.")
+        return
       }
       self.notice = tr("Completed", "操作成功", "操作成功", "完了しました", "완료됨")
     }
@@ -296,6 +365,25 @@ struct Draft: Identifiable {
       self.copy(text)
     }
   }
+  static var krlTitle: String {
+    tr(
+      "Export SSH Revocation List…", "导出 SSH 吊销列表…", "匯出 SSH 撤銷清單…", "SSH 失効リストを書き出す…",
+      "SSH 폐기 목록 내보내기…")
+  }
+  func exportKRL(_ key: KeyInfo) {
+    let panel = NSSavePanel()
+    panel.title = Self.krlTitle
+    panel.message =
+      key.fingerprint + "\n"
+      + tr(
+        "Only this public key is included. The server must deploy the KRL. Local access stays unchanged.",
+        "只包含选中的公钥。需由服务器管理员部署 KRL 才会生效，本机策略不变。", "只含此公鑰。伺服器須部署 KRL 才會生效，本機政策不變。",
+        "この公開鍵のみ。サーバーに適用する必要があります。", "선택한 공개 키만 포함됩니다. 서버에 배포해야 적용됩니다.")
+    panel.nameFieldStringValue = key.name + ".krl"
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    perform(["_krl", key.id, key.fingerprint, url.path])
+  }
+
   func exportKey(_ key: KeyInfo) {
     let panel = NSSavePanel()
     panel.nameFieldStringValue =

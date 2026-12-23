@@ -218,6 +218,18 @@ final class GPGApprovals: @unchecked Sendable {
   private let mutex = NSLock()
   private var available = [GPGScope: SigningAuthorization]()
   private var generation: SigningWindow?
+  func sessionSummary() -> LiveSessions {
+    prune()
+    var result = LiveSessions()
+    mutex.withLock {
+      for (scope, approval) in available {
+        if let item = approval.deadline.summary(scope.operation.purpose.rawValue) {
+          result[scope.operation.grips.joined(separator: "+"), default: []].append(item)
+        }
+      }
+    }
+    return result
+  }
   func prune() {
     mutex.lock()
     defer { mutex.unlock() }

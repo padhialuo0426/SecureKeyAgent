@@ -1,2 +1,6 @@
 SecureKeyAgent
 Copyright 2026 Padhia Luo
+
+Argon2 reference C implementation, 20190702
+Copyright 2015 Daniel Dinu, Dmitry Khovratovich, Jean-Philippe Aumasson, and Samuel Neves.
+Used under the Apache License 2.0. See Sources/ThirdParty/Argon2/LICENSE.

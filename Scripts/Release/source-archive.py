@@ -67,6 +67,9 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
 with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
     for src, name in files:
         archive.write(src, name)
+    for path in sorted(Path("Sources/ThirdParty/Argon2").rglob("*")):
+        if path.is_file():
+            archive.write(path)
     for script in ["Scripts/Build/bundle-gnupg.py", "Scripts/Build/package-app.sh", "Scripts/Release/source-archive.py",
                    "Makefile", "LICENSE", "NOTICE"]:
         archive.write(script)

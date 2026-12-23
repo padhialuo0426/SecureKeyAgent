@@ -11,14 +11,16 @@ enum ManagedGPG {
     return String(decoding: options, as: UTF8.self).split(separator: "\n").contains("--allow-9980")
   }()
   static var algorithms: [Algorithm] { Catalog.gpg.filter { !$0.ietf || supportsIETF } }
-  static func publicData(_ arguments: [String], detect: Bool = true) throws -> Data {
+  static func publicData(_ arguments: [String], detect: Bool = true, home: URL = gpgHome) throws
+    -> Data
+  {
     let process = Process()
     let pipe = Pipe()
     process.executableURL = URL(fileURLWithPath: try GPGTools.path("gpg"))
     process.environment = childEnv
     process.arguments =
       [
-        "--no-options", "--no-autostart", "--no-auto-check-trustdb", "--homedir", gpgHome.path,
+        "--no-options", "--no-autostart", "--no-auto-check-trustdb", "--homedir", home.path,
         "--batch", "--no-tty",
       ] + (detect && supportsIETF ? ["--allow-9980"] : []) + arguments
     process.standardInput = FileHandle.nullDevice
@@ -39,6 +41,8 @@ enum ManagedGPG {
     var roles = [String]()
     var expires: Int?
     var sub = false
+    var primaryRevoked = false
+    var revoked = false
     func append() {
       guard let fp = current, let owner = root else { return }
       let grips = keys.first { $0.fingerprint == fp }?.grips ?? []
@@ -49,6 +53,7 @@ enum ManagedGPG {
           "gpg:" + fp, .gpg, uid.isEmpty ? String(fp.suffix(16)) : uid, title, fp, roles, "gpg",
           policy.rawValue, parent: sub ? owner : nil, expires: expires,
           policyGroup: grips.isEmpty ? nil : "gpg", policyName: fp, formatID: algo))
+      entries[entries.count - 1].revoked = revoked
     }
     for line in String(decoding: bytes, as: UTF8.self).split(separator: "\n") {
       let c = line.split(separator: ":", omittingEmptySubsequences: false)
@@ -62,6 +67,8 @@ enum ManagedGPG {
           root = nil
           uid = ""
         }
+        if !sub { primaryRevoked = c[1] == "r" }
+        revoked = primaryRevoked || c[1] == "r"
         let capabilities = c.count > 11 ? String(c[11]) : ""
         roles = [("c", "cert"), ("s", "sign"), ("e", "encr"), ("a", "auth")].compactMap {
           capabilities.contains($0.0) ? $0.1 : nil
@@ -96,11 +103,19 @@ enum ManagedGPG {
     guard fm.fileExists(atPath: gpgHome.appendingPathComponent("pubring.kbx").path) else {
       return []
     }
-    let data = try publicData(["--with-colons", "--with-keygrip", "--list-keys"])
+    let data = try publicData([
+      "--with-colons", "--with-keygrip", "--list-options", "show-unusable-subkeys", "--list-keys",
+    ])
     let metadata = GPGKey.keys(data)
     return parse(data, rules: rules).map { value in
       var entry = value
+      if entry.parent == nil {
+        entry.revocationCertificate = fm.fileExists(
+          atPath: gpgHome.appendingPathComponent("openpgp-revocs.d/" + entry.fingerprint + ".rev")
+            .path)
+      }
       let grips = metadata.first { $0.fingerprint == entry.fingerprint }?.grips ?? []
+      if !grips.isEmpty { entry.activityTag = ActivityLog.tag(grips.joined(separator: "+")) }
       entry.hasPrivateMaterial =
         !grips.isEmpty
         && grips.allSatisfy {
@@ -139,7 +154,8 @@ enum ManagedGPG {
           $0.parent == nil && $0.fingerprint == value.uppercased()
         })
       else { throw Failure("Choose a primary fingerprint") }
-      try require(primary.level != "deny", "Primary key is disabled")
+      try require(
+        primary.level != "deny" && !primary.isRevoked, "Primary key is disabled or revoked")
       try require(
         primary.ietfPrimary == spec.ietf, "Choose a subkey matching the primary key format")
     } else {

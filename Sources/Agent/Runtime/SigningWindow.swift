@@ -33,7 +33,24 @@ struct SigningWindow: Codable, Equatable {
 
 }
 
+#if canImport(KeyModel)
+  import KeyModel
+#endif
+
+typealias LiveSessions = [String: [AccessSession]]
+
 struct ApprovalDeadline {
+  // Convert only for presentation. Authorization still uses the original monotonic deadline.
+  func summary(_ purpose: String, at now: ContinuousClock.Instant = .now, wall: Date = .now)
+    -> AccessSession?
+  {
+    guard let end, end > now else { return nil }
+    let d = now.duration(to: end).components
+    return AccessSession(
+      purpose: purpose,
+      expires: wall.addingTimeInterval(Double(d.seconds) + Double(d.attoseconds) / 1e18))
+  }
+
   private(set) var end: ContinuousClock.Instant?
   mutating func approved(at now: ContinuousClock.Instant, minutes: Int) {
     if end == nil { end = now.advanced(by: .seconds(minutes * 60)) }

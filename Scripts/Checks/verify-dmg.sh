@@ -21,7 +21,9 @@ hdiutil detach "$mount"
 attached=false
 codesign --verify --strict --deep "$app"
 cmp LICENSE "$app/Contents/Resources/LICENSE.txt"
+cmp Sources/ThirdParty/Argon2/LICENSE "$app/Contents/Resources/Argon2-LICENSE.txt"
 cmp NOTICE "$app/Contents/Resources/NOTICE.txt"
+cmp Resources/Updates/allowed_signers "$app/Contents/Resources/UpdateSigners"
 helpers="$app/Contents/Helpers"
 for binary in "$app/Contents/MacOS/KeyManager" "$helpers/secure-key-agent-manager"; do
   if LC_ALL=C grep -aFq "/Users/" "$binary"; then

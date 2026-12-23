@@ -11,6 +11,14 @@ private final class GPGConnection: @unchecked Sendable {
   let approvals: GPGApprovals
   let peer: SigningPeer?
   var state = GPGRequest()
+  private var auditing: GPGOperation?
+  private func completeAudit(_ ok: Bool) {
+    guard let op = auditing else { return }
+    auditing = nil
+    ActivityLog.record(
+      op.purpose == .sign ? .gpgSign : .gpgDecrypt, success: ok,
+      key: op.grips.joined(separator: "+"))
+  }
   var pending: (GPGScope, SigningAuthorization)?
   init(_ client: AgentSocket, _ approvals: GPGApprovals, grants: TemporaryGrants) {
     self.grants = grants
@@ -35,6 +43,12 @@ private final class GPGConnection: @unchecked Sendable {
     try require(authorizedAction != .delete, "Deletion cannot request key material")
     let rules = try PolicyStore.load()
     let level = try state.level(rules)
+    if let operation = state.operation, operation.purpose == .sign {
+      let selected = Set(operation.grips)
+      try require(
+        !GPGKey.list().contains { $0.revoked && !selected.isDisjoint(with: $0.grips) },
+        "Revoked signing key")
+    }
     func checkCaller() throws {
       try validate()
       try PolicyStore.check(rules)
@@ -108,12 +122,16 @@ private final class GPGConnection: @unchecked Sendable {
         var result: Bool?
         if request {
           try state.command(line)
+          if let operation = state.operation { auditing = operation }
           if state.permittedAction != nil { _ = try state.level(PolicyStore.load()) }
         } else {
           result = try state.reply(line)
         }
         try BoundedIO.writeLine(line, to: dest)
-        if let result { finish(result) }
+        if let result {
+          completeAudit(result)
+          finish(result)
+        }
       }
     }
     return true
@@ -135,6 +153,7 @@ private final class GPGConnection: @unchecked Sendable {
     p.standardError = FileHandle.nullDevice
     try p.run()
     defer {
+      completeAudit(false)
       finish(false)
       try? input.fileHandleForWriting.close()
       try? output.fileHandleForReading.close()
@@ -212,12 +231,12 @@ enum GPGProxy {
     try require(Darwin.listen(listener.fd, 16) == 0, "Cannot listen on GPG socket")
     defer { unlink(path) }
     let grants = TemporaryGrants(gpg: true)
-    let control = try grants.listen()
+    let pool = GPGApprovals()
+    let control = try grants.listen(sessions: { [weak pool] in pool?.sessionSummary() ?? [:] })
     defer {
       withExtendedLifetime(control) {}
       unlink(TemporaryGrants.path(true))
     }
-    let pool = GPGApprovals()
     let slots = DispatchSemaphore(value: 16)
     out("GPG agent: " + path)
     while stopping == 0 {

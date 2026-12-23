@@ -5,13 +5,21 @@ import Foundation
 struct GPGKey: Equatable {
   let fingerprint: String
   let grips: [String]
+  var revoked = false
   var target: String { "gpg/" + fingerprint }
   static func keys(_ data: Data) -> [GPGKey] {
     var result = [GPGKey]()
     var fingerprint: String?
+    var revoked = false
+    var parentRevoked = false
     for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
       let cols = line.split(separator: ":", omittingEmptySubsequences: false)
-      if ["pub", "sub", "sec", "ssb"].contains(cols[0]) { fingerprint = nil }
+      if ["pub", "sub", "sec", "ssb"].contains(cols[0]) {
+        fingerprint = nil
+        let invalid = cols.count > 1 && cols[1] == "r"
+        if cols[0] == "pub" || cols[0] == "sec" { parentRevoked = invalid }
+        revoked = parentRevoked || invalid
+      }
       guard cols.count > 9 else { continue }
       let value = String(cols[9]).uppercased()
       if cols[0] == "fpr", [40, 64].contains(value.count), value.allSatisfy(\.isHexDigit) {
@@ -20,7 +28,7 @@ struct GPGKey: Equatable {
       if cols[0] == "grp", let fp = fingerprint {
         let grips = value.split(whereSeparator: { !$0.isHexDigit }).map(String.init)
         if (1...2).contains(grips.count), grips.allSatisfy({ $0.count == 40 }) {
-          result.append(Self(fingerprint: fp, grips: grips))
+          result.append(Self(fingerprint: fp, grips: grips, revoked: revoked))
         }
         fingerprint = nil
       }
@@ -31,7 +39,10 @@ struct GPGKey: Equatable {
     guard fm.fileExists(atPath: gpgHome.appendingPathComponent("pubring.kbx").path) else {
       return []
     }
-    return keys(try ManagedGPG.publicData(["--with-colons", "--with-keygrip", "--list-keys"]))
+    return keys(
+      try ManagedGPG.publicData([
+        "--with-colons", "--with-keygrip", "--list-options", "show-unusable-subkeys", "--list-keys",
+      ]))
   }
   static func resolve(_ fp: String) throws -> Self {
     let matches = try list().filter { $0.fingerprint == fp.uppercased() }
@@ -133,6 +144,7 @@ enum PolicyCommand {
       target = k.target
       grips = k.grips
       if level == .auto {
+        try require(!k.revoked, "Revoked GPG key")
         try require(
           k.grips.allSatisfy {
             fm.fileExists(

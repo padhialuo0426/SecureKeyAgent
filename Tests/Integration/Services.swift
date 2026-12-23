@@ -31,7 +31,9 @@ func integration() throws {
   let vault = temp.appendingPathComponent("vault")
   let allow = vault.appendingPathComponent("fixture-approved")
   var sock = vault.appendingPathComponent("agent.sock").path
-  func start(_ bin: String, _ args: [String], pipe: Pipe? = nil) throws -> Process {
+  func start(_ bin: String, _ args: [String], pipe: Pipe? = nil, input: Pipe? = nil) throws
+    -> Process
+  {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: bin)
     p.arguments = args
@@ -39,7 +41,7 @@ func integration() throws {
     var env = ProcessInfo.processInfo.environment
     env["SSH_AUTH_SOCK"] = sock
     p.environment = env
-    p.standardInput = FileHandle.nullDevice
+    if let input { p.standardInput = input } else { p.standardInput = FileHandle.nullDevice }
     if let pipe { p.standardOutput = pipe }
     try p.run()
     return p
@@ -60,13 +62,25 @@ func integration() throws {
     .filter { $0.hasSuffix(".swift") }
     .sorted()
     .map { sourceRoot.appendingPathComponent($0).path }
+  let argon = root.appendingPathComponent("Sources/ThirdParty/Argon2")
+  let include = argon.appendingPathComponent("include").path
+  let objects = try ["argon2", "core", "encoding", "ref", "thread", "blake2/blake2b"].map { name in
+    let obj = work.appendingPathComponent(name.replacingOccurrences(of: "/", with: "-") + ".o").path
+    try run(
+      "/usr/bin/clang",
+      [
+        "-O3", "-target", "arm64-apple-macos26.0", "-I", include, "-c",
+        argon.appendingPathComponent("src/" + name + ".c").path, "-o", obj,
+      ])
+    return obj
+  }
   try run(
     "/usr/bin/swiftc",
     [
       "-lbsm", "-swift-version", "6", "-target", "arm64-apple-macos26.0", "-D",
       "INTEGRATION_FIXTURE", "-o",
       app,
-    ] + (bundled ? ["-D", "BUNDLED_GPG_TEST"] : []) + sources + [
+    ] + ["-I", include] + objects + (bundled ? ["-D", "BUNDLED_GPG_TEST"] : []) + sources + [
       root.appendingPathComponent("Sources/Shared/KeyModel.swift").path
     ])
   if bundled {
@@ -236,6 +250,16 @@ func integration() throws {
     }),
     let fingerprint = named["fingerprint"] as? String
   else { throw TestFailure("RSA missing") }
+  try run(app, ["_krl", "named:demo-rsa2048", "wrong", "wrong.krl"], ok: false)
+  let krl = ["_krl", "named:demo-rsa2048", fingerprint, "test.krl"]
+  try run(app, krl)
+  try run(app, krl, ok: false)
+  try run(
+    "/usr/bin/ssh-keygen", ["-Q", "-f", "test.krl", "vault/named-ssh/demo-rsa2048/identity.pub"],
+    ok: false)
+  try run(
+    "/usr/bin/ssh-keygen", ["-Q", "-f", "test.krl", "vault/named-ssh/demo-ecdsa256/identity.pub"])
+  print("PASS · single SSH KRL, unrelated public key unaffected, no overwrite")
   let originalRSA = vault.appendingPathComponent("named-ssh/demo-rsa2048/identity")
   let protectedBytes = try Data(contentsOf: originalRSA)
   let exportFile = temp.appendingPathComponent("export-test")
@@ -254,7 +278,37 @@ func integration() throws {
     try Data(contentsOf: originalRSA) == protectedBytes
   else { throw TestFailure("RSA export mismatch") }
   try fm.removeItem(at: exportFile)
-  try run(app, ["_export", "database", "named:demo-rsa2048", fingerprint, "rsa.skalibrary"])
+  let password = Data(UUID().uuidString.utf8)
+  @discardableResult func portable(
+    _ bin: String, _ operation: String, _ token: String, _ file: String = "software.skalibrary",
+    scope: [String] = ["portable"], wrong: Bool = false, ok: Bool = true
+  ) throws -> Data {
+    let pipe = Pipe()
+    let input = Pipe()
+    let p = try start(
+      bin, ["_backup", operation, file, token] + (operation == "save" ? scope : []), pipe: pipe,
+      input: input)
+    try input.fileHandleForWriting.write(
+      contentsOf: wrong ? Data(UUID().uuidString.utf8) : password)
+    try input.fileHandleForWriting.close()
+    let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    guard p.terminationReason == .exit && (p.terminationStatus == 0) == ok else {
+      throw TestFailure("Portable " + operation)
+    }
+    return bytes
+  }
+  try portable(
+    app, "save", "", "rsa.skalibrary", scope: ["local", "named:demo-rsa2048", fingerprint])
+  try portable(
+    app, "save", "EXPORT PORTABLE", "rsa-transfer.skalibrary",
+    scope: ["portable", "named:demo-rsa2048", fingerprint])
+  try portable(app, "inspect", "", "rsa-transfer.skalibrary")
+  try run(app, ["_library", "restore", "rsa.skalibrary"], ok: false)
+  try Data("SecureKeyAgent/portable/v1".utf8).write(
+    to: temp.appendingPathComponent("obsolete.skalibrary"))
+  try portable(app, "inspect", "", "obsolete.skalibrary", ok: false)
+  print("PASS · unified Argon2id single-key backups and rejection of old archive interface")
   print(
     "PASS · temporary RSA private export, policy, confirmation, no overwrite and original preservation"
   )
@@ -389,11 +443,31 @@ func integration() throws {
     print("PASS · GnuPG RFC 9580/9980")
   }
   try run(app, ["policy", "reset", "gpg", fprs[0]])
-  try run(app, ["_export", "database", "gpg:" + fprs[1], fprs[1], "selected.skalibrary"])
+  try portable(app, "save", "", "selected.skalibrary", scope: ["local", "gpg:" + fprs[1], fprs[1]])
   try run(
     app, ["_export", "plaintext", "gpg:" + fprs[1], fprs[1], "not-created", "EXPORT PLAINTEXT"],
     ok: false)
   print("PASS · selected GPG database export")
+  let beforeInspection = try run(app, ["keys", "list"])
+  for (archive, expected) in [("rsa", fingerprint), ("selected", fprs[1])] {
+    let result = try portable(app, "inspect", "", archive + ".skalibrary")
+    guard let report = try JSONSerialization.jsonObject(with: result) as? [String: Any],
+      report["portable"] as? Bool == false,
+      report["privateKeys"] as? [String] == [expected],
+      archive != "selected" || (report["publicOnly"] as? [String])?.contains(fprs[0]) == true
+    else { throw TestFailure("Incorrect archived private material") }
+  }
+  var broken = try Data(contentsOf: temp.appendingPathComponent("selected.skalibrary"))
+  broken[broken.count / 2] ^= 1
+  try broken.write(to: temp.appendingPathComponent("damaged.skalibrary"))
+  try portable(app, "inspect", "", "damaged.skalibrary", ok: false)
+  try fm.removeItem(at: allow)
+  try portable(app, "inspect", "", "rsa.skalibrary", ok: false)
+  try Data().write(to: allow)
+  guard try run(app, ["keys", "list"]) == beforeInspection else {
+    throw TestFailure("Inspection modified inventory")
+  }
+  print("PASS · read-only SSH and GPG backup inspection, damaged archive and denied approval")
   for archive in ["rsa", "selected"] {
     let home = work.appendingPathComponent(archive)
     let restoreVault = home.appendingPathComponent("vault")
@@ -407,7 +481,7 @@ func integration() throws {
       }
     }
     try Data().write(to: restoreVault.appendingPathComponent("fixture-approved"))
-    try run(restore.path, ["_library", "restore", archive + ".skalibrary"])
+    try portable(restore.path, "restore", "RESTORE BACKUP", archive + ".skalibrary")
     let restored =
       try JSONSerialization.jsonObject(with: run(restore.path, ["keys", "list"])) as? [String: Any]
     guard let list = restored?["keys"] as? [[String: Any]] else {
@@ -426,6 +500,162 @@ func integration() throws {
     }
   }
   print("PASS · isolated per-key restore, RSA pair verification and GPG subkey decryption")
+  try portable(app, "save", "EXPORT PORTABLE", ok: false)
+  for name in ["demo-ecdsa256", "demo-ecdsa384", "demo-ecdsa521", "demo-mldsa44-ed255190"] {
+    try run(app, ["policy", "reset", "named", name])
+  }
+  try portable(app, "save", "", "local-full.skalibrary", scope: ["local"])
+  try portable(app, "inspect", "", "local-full.skalibrary")
+  try portable(app, "save", "incorrect", ok: false)
+  try portable(app, "save", "EXPORT PORTABLE")
+  try portable(app, "save", "EXPORT PORTABLE", ok: false)
+  let file = temp.appendingPathComponent("software.skalibrary")
+  var corrupted = try Data(contentsOf: file)
+  guard corrupted.range(of: Data(fprs[0].utf8)) == nil && corrupted.range(of: password) == nil
+  else { throw TestFailure("Unsealed archive") }
+  corrupted[corrupted.count / 2] ^= 1
+  try corrupted.write(to: temp.appendingPathComponent("corrupt.skalibrary"))
+  try portable(app, "inspect", "", "corrupt.skalibrary", ok: false)
+  try portable(app, "inspect", "", wrong: true, ok: false)
+  let checked =
+    try JSONSerialization.jsonObject(with: portable(app, "inspect", "")) as? [String: Any]
+  guard checked?["portable"] as? Bool == true,
+    (checked?["privateKeys"] as? [String])?.contains(fprs[1]) == true
+  else {
+    throw TestFailure("Portable inventory")
+  }
+  try portable(app, "restore", "RESTORE BACKUP", ok: false)
+  let destination = work.appendingPathComponent("destination")
+  let newVault = destination.appendingPathComponent("vault")
+  try fm.createDirectory(at: newVault, withIntermediateDirectories: true)
+  let newTool = destination.appendingPathComponent("secure-key-agent").path
+  try fm.copyItem(atPath: app, toPath: newTool)
+  if bundled {
+    for name in ["gpg", "gpg-agent", "pinentry", "named-askpass", "askpass"] {
+      try fm.copyItem(
+        at: temp.appendingPathComponent(name), to: destination.appendingPathComponent(name))
+    }
+  }
+  try portable(newTool, "restore", "RESTORE BACKUP", ok: false)
+  try Data().write(to: newVault.appendingPathComponent("fixture-approved"))
+  try portable(newTool, "restore", "RESTORE BACKUP")
+  let newInventory =
+    try JSONSerialization.jsonObject(with: run(newTool, ["keys", "list"])) as? [String: Any]
+  guard let rows = newInventory?["keys"] as? [[String: Any]],
+    rows.compactMap({ $0["fingerprint"] as? String }).sorted() == checked?["privateKeys"]
+      as? [String],
+    !rows.contains(where: { $0["level"] as? String == "auto" }),
+    try Data(contentsOf: newVault.appendingPathComponent("GPG.json"))
+      != Data(contentsOf: vault.appendingPathComponent("GPG.json")),
+    try run(newTool, ["gpg", "--batch", "--no-tty", "--decrypt", "msg.gpg"]) == data
+  else { throw TestFailure("Portable restore or decryption mismatch") }
+  try run(
+    newTool,
+    [
+      "gpg", "--batch", "--no-tty", "-u", fprs[0] + "!", "-o", "moved.sig", "--detach-sign",
+      "message",
+    ])
+  try gpg(["--verify", "moved.sig", "message"])
+  try run(newTool, ["keys", "check", "named:demo-ed255190"])
+  print(
+    "PASS · encrypted transfer, authentication, tamper rejection, empty restore, rebind and sign/decrypt"
+  )
+  func namedRotation(_ name: String) throws -> [String] {
+    guard let item = rows.first(where: { $0["name"] as? String == name }),
+      let fp = item["fingerprint"] as? String
+    else { throw TestFailure("No rotation key") }
+    return ["named:" + name, fp]
+  }
+  let old = try namedRotation("demo-ecdsa256")
+  let replacement = try namedRotation("demo-ed255190")
+  try run(newTool, ["_rotation", "check"] + old + old + [""], ok: false)
+  try run(newTool, ["_rotation", "check"] + old + replacement + [""])
+  try run(newTool, ["_rotation", "retire"] + old + replacement + ["wrong"], ok: false)
+  try run(newTool, ["_rotation", "retire"] + old + replacement + ["RETIRE " + old[1].suffix(8)])
+  try run(newTool, ["keys", "check", old[0]], ok: false)
+  try run(newTool, ["keys", "public", old[0]])
+  try run(newTool, ["keys", "check", replacement[0]])
+  print("PASS · rotation rejects same key, verifies a new signature and retires only the original")
+  let extra = try run(newTool, ["keys", "subkey", fprs[0], "cv25519", "0", "encr", "1y"])
+  let extraID = String(decoding: extra, as: UTF8.self).trimmingCharacters(in: .newlines)
+  let nextFP = String(extraID.dropFirst(4))
+  let verified = try run(
+    newTool, ["_rotation", "check", "gpg:" + fprs[1], fprs[1], extraID, nextFP, ""])
+  guard verified == Data("pair\n".utf8) else { throw TestFailure("GPG rotation proof") }
+  try run(
+    newTool,
+    [
+      "_rotation", "retire", "gpg:" + fprs[1], fprs[1], extraID, nextFP,
+      "RETIRE " + fprs[1].suffix(8),
+    ], ok: false)
+  print("PASS · OpenPGP replacement encrypt/decrypt verified with no automatic revocation")
+  let history = try run(app, ["_activity"])
+  let events = try JSONSerialization.jsonObject(with: history) as? [[String: Any]] ?? []
+  for action in ["sshSign", "gpgSign", "gpgDecrypt", "portableBackup", "policy", "privateExport"] {
+    guard
+      events.contains(where: { $0["action"] as? String == action && $0["success"] as? Bool == true }
+      )
+    else { throw TestFailure("Missing activity " + action) }
+  }
+  guard
+    events.contains(where: {
+      $0["action"] as? String == "sshSign" && $0["success"] as? Bool == false
+    }),
+    history.range(of: password) == nil, history.range(of: Data("demo-".utf8)) == nil,
+    history.range(of: Data("msg.gpg".utf8)) == nil
+  else { throw TestFailure("Audit metadata") }
+  print("PASS · SSH and GPG activity outcomes and redaction")
+  func manage(_ op: String, _ index: Int, _ value: String, _ confirmation: String, ok: Bool = true)
+    throws
+  {
+    try run(app, ["_certificate", op, fprs[index], fprs[0], value, confirmation, fprs[1]], ok: ok)
+  }
+  func revoked(_ index: Int) throws -> Bool {
+    let table =
+      try JSONSerialization.jsonObject(with: run(app, ["keys", "list"])) as? [String: Any]
+    let rows = table?["keys"] as? [[String: Any]]
+    guard let row = rows?.first(where: { $0["fingerprint"] as? String == fprs[index] }),
+      let value = row["revoked"] as? Bool
+    else { throw TestFailure("Missing revocation state") }
+    return value
+  }
+  let challenge = "REVOKE " + fprs[1].suffix(8)
+  let export = "EXPORT " + fprs[0].suffix(8)
+  try manage("revoke", 1, "0", "wrong", ok: false)
+  try fm.removeItem(at: allow)
+  try manage("revoke", 1, "0", challenge, ok: false)
+  try manage("export", 0, "refused.asc", export, ok: false)
+  try Data().write(to: allow)
+  guard try !revoked(1), !fm.fileExists(atPath: temp.appendingPathComponent("refused.asc").path)
+  else { throw TestFailure("Confirmation failed") }
+  try manage("export", 0, "revocation.asc", export)
+  try manage("export", 0, "revocation.asc", export, ok: false)
+  guard try !revoked(0), try !revoked(1) else { throw TestFailure("Export altered certificate") }
+  print(
+    "PASS · revocation certificate verified in isolated keybox, denied approval and no overwrite")
+  sleep(1)
+  try manage("expire", 0, "1y", "")
+  sleep(1)
+  try manage("expire", 1, "6m", "")
+  try manage("expire", 1, "-1", "", ok: false)
+  print("PASS · OpenPGP primary and subkey expiry")
+  sleep(1)
+  try manage("revoke", 1, "3", challenge)
+  guard try !revoked(0), try revoked(1), try gpg(decrypt) == data else {
+    throw TestFailure("Subkey revocation scope or historical decryption")
+  }
+  try manage("revoke", 1, "3", challenge, ok: false)
+  try manage("expire", 1, "1y", "", ok: false)
+  try gpg(["-r", fprs[1] + "!", "-o", "revoked.gpg", "--encrypt", "message"], ok: false)
+  try gpg(["-u", fprs[0] + "!", "--detach-sign", "-o", "still-signs.sig", "message"])
+  print("PASS · exact subkey revocation, primary signing and historical decryption")
+  try manage("revoke", 0, "0", "REVOKE " + fprs[0].suffix(8))
+  guard try revoked(0), try revoked(1), try gpg(decrypt) == data else {
+    throw TestFailure("Primary revocation or historical decryption")
+  }
+  try gpg(["-u", fprs[0] + "!", "--detach-sign", "-o", "revoked.sig", "message"], ok: false)
+  try run(app, ["keys", "subkey", fprs[0], "ed25519", "0", "sign", "1d"], ok: false)
+  print("PASS · primary revocation, signing blocked and ciphertext preserved")
   try run(app, ["_delete", "gpg:" + fprs[0], fprs[0]], ok: false)
   try run(app, ["_delete", "gpg:" + fprs[1], fprs[1]])
   try run(app, ["keys", "public", "gpg:" + fprs[0]])

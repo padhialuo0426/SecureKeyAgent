@@ -154,14 +154,17 @@ enum SSHImport {
           "Select 1–24 distinct identities")
         let keys = try names.map { try SSHKeychain.read($0).identity }
         let pool = SigningPool()
-        let control = try pool.grants.listen(allowed: keys)
+        let control = try pool.grants.listen(
+          allowed: keys, sessions: { [weak pool] in pool?.sessionSummary() ?? [:] })
         defer {
           withExtendedLifetime(control) {}
           unlink(TemporaryGrants.path(false))
         }
         try SSHAgent.listen(prune: pool.prune) { request, peer in
           return try SSHFrame.route(request, keys: keys) { id, packet in
-            try pool.sign(id, packet, peer: peer)
+            try ActivityLog.track(.sshSign, key: id.fingerprint) {
+              try pool.sign(id, packet, peer: peer)
+            }
           }
         }
       }

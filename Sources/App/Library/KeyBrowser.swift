@@ -10,6 +10,12 @@ struct KeyBrowser: View {
         ForEach(store.visible) { k in
           HStack(spacing: 10) {
             Emblem(provider: k.provider, size: 32)
+              .overlay(alignment: .bottomTrailing) {
+                if k.isRevoked {
+                  Image(systemName: "xmark.seal.fill").symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, Color.red).accessibilityLabel(ExpiryLabel.revoked)
+                }
+              }
             VStack(alignment: .leading, spacing: 3) {
               Text(k.name).fontWeight(.medium).lineLimit(1)
               Text((k.parent == nil ? "" : "↳ ") + k.algorithm).font(.caption)

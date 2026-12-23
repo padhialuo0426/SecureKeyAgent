@@ -16,12 +16,32 @@ extension AgentState {
   }
 }
 
+extension ServiceDiagnostic {
+  var registrationTitle: String {
+    switch registration {
+    case .enabled: tr("Registered", "已注册", "已註冊", "登録済み", "등록됨")
+    case .requiresApproval: AgentState.approval.title
+    case .notFound: tr("Service definition missing", "找不到服务定义", "找不到服務定義", "定義なし", "서비스 정의 없음")
+    default: tr("Not registered", "未注册", "未註冊", "未登録", "등록 안 됨")
+    }
+  }
+  var connectionTitle: String {
+    switch socket {
+    case "running": tr("Current helper connected", "当前版本已连接", "目前版本已連線", "現行版に接続", "현재 버전 연결됨")
+    case "other": AgentState.occupied.title
+    case "idle": tr("Disconnected", "未连接", "未連線", "未接続", "연결 안 됨")
+    default: tr("Connection failed", "连接失败", "連線失敗", "接続失敗", "연결 실패")
+    }
+  }
+}
+
 struct ServicesView: View {
   let store: Library
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase
   @ViewState private var controller = ServiceController()
-  @ViewState private var states = [BackgroundAgent: AgentState]()
+  @ViewState private var diagnostics = [BackgroundAgent: ServiceDiagnostic]()
+  private var states: [BackgroundAgent: AgentState] { diagnostics.mapValues(\.state) }
   @ViewState private var source = "imported"
   @ViewState private var busy = false
   @ViewState private var problem: String?
@@ -64,6 +84,14 @@ struct ServicesView: View {
                 .foregroundStyle(state == .running ? Color.green : Color.secondary)
               }
             }
+            if let report = diagnostics[agent] {
+              HStack {
+                Text(report.registrationTitle + " · " + report.connectionTitle)
+                Spacer()
+                Text(report.checkedAt, format: .dateTime.hour().minute().second())
+                  .monospacedDigit().help(tr("Last checked", "上次检查", "上次檢查", "前回の確認", "마지막 확인"))
+              }.font(.callout).foregroundStyle(.secondary)
+            }
             if agent == .ssh {
               Picker(tr("Identities", "提供密钥", "提供金鑰", "鍵", "키"), selection: $source) {
                 Text(tr("Imported keys", "已导入的密钥", "已匯入的金鑰", "読み込み済み", "가져온 키")).tag("imported")
@@ -105,13 +133,20 @@ struct ServicesView: View {
                     tr(
                       "Stop the other agent first.", "请先停止占用该路径的其他代理。", "請先停止其他代理。",
                       "他のエージェントを停止してください。", "다른 에이전트를 중지하세요."))
-                case .running, .starting: EmptyView()
+                case .running: EmptyView()
+                case .starting:
+                  Button(tr("Repair", "修复", "修復", "修復", "복구")) { repair(agent) }
+                    .buttonStyle(.borderedProminent).tint(.slateAccent)
                 }
-                if state == .starting || state == .running || state == .approval {
+                if diagnostics[agent]?.registration == .enabled || state == .approval {
                   Button(tr("Disable", "停用", "停用", "無効にする", "비활성화")) {
                     change(agent, enable: false)
                   }
                 }
+                Spacer()
+                Button(tr("Recheck", "复查", "複查", "再確認", "다시 확인")) { refresh(agent) }
+                  .accessibilityLabel(
+                    agent.rawValue.uppercased() + " " + tr("Recheck", "复查", "複查", "再確認", "다시 확인"))
               }
             }
           }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
@@ -155,13 +190,33 @@ struct ServicesView: View {
       """
   }
 
-  private func refresh() {
+  private func repair(_ agent: BackgroundAgent) {
+    guard !busy else { return }
+    busy = true
+    Task {
+      do { try await controller.repair(agent) } catch { problem = error.localizedDescription }
+      busy = false
+      refresh(agent)
+    }
+  }
+
+  private func refresh(_ only: BackgroundAgent? = nil) {
     guard !busy else { return }
     busy = true
     Task {
       defer { busy = false }
+      for agent in BackgroundAgent.allCases where only == nil || only == agent {
+        do {
+          let report = try await controller.diagnose(agent)
+          diagnostics[agent] = report
+          if report.state == .running { UpdateCenter.shared.resolved(agent) }
+        } catch {
+          diagnostics[agent] = nil
+          problem = agent.rawValue.uppercased() + " · " + error.localizedDescription
+        }
+      }
+      guard only != .gpg else { return }
       do {
-        for agent in BackgroundAgent.allCases { states[agent] = try await controller.state(agent) }
         let saved = try await controller.selection()
         if states[.ssh] == .off && saved == "imported" && !hasImported, let first = choices.first {
           source = first.id
@@ -181,6 +236,7 @@ struct ServicesView: View {
           try await controller.enable(agent, source: source)
         } else {
           try await controller.disable(agent)
+          UpdateCenter.shared.resolved(agent)
         }
       } catch { problem = error.localizedDescription }
       busy = false

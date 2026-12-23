@@ -49,6 +49,9 @@ struct AccessMenu: View {
 
   var body: some View {
     Menu {
+      Button(OverviewTab.access.title, systemImage: "lock.shield") { store.overview = .access }
+      Button(OverviewTab.expiry.title, systemImage: "calendar") { store.overview = .expiry }
+      Divider()
       Menu(
         tr("Default", "默认策略", "預設政策", "既定", "기본 정책") + " · " + policyName(inventory.defaultLevel)
       ) {

@@ -16,6 +16,11 @@ final class FileSigningPool: @unchecked Sendable {
     self.id = id
     self.local = local
   }
+  func sessionSummary() -> LiveSessions {
+    prune()
+    let entries = mutex.withLock { sessions.values.compactMap { $0.deadline.summary("sign") } }
+    return [local ? "local/identity" : id.namedTarget: entries]
+  }
   private func prune() {
     grants.prune()
     guard !mutex.withLock({ sessions.isEmpty }) else { return }
@@ -29,7 +34,10 @@ final class FileSigningPool: @unchecked Sendable {
 
   static func serve(_ id: SSHIdentity, local: Bool, path: String) throws {
     let pool = FileSigningPool(id: id, local: local)
-    let control = path == authSocket ? try pool.grants.listen(file: id, local: local) : nil
+    let control =
+      path == authSocket
+      ? try pool.grants.listen(
+        file: id, local: local, sessions: { [weak pool] in pool?.sessionSummary() ?? [:] }) : nil
     defer {
       if let control {
         withExtendedLifetime(control) {}
@@ -37,7 +45,9 @@ final class FileSigningPool: @unchecked Sendable {
       }
     }
     try SSHAgent.listen(path: path, prune: pool.prune) { request, peer in
-      try SSHFrame.route(request, keys: [id]) { _, packet in try pool.sign(packet, peer: peer) }
+      try SSHFrame.route(request, keys: [id]) { key, packet in
+        try ActivityLog.track(.sshSign, key: key.fingerprint) { try pool.sign(packet, peer: peer) }
+      }
     }
   }
 

@@ -36,7 +36,11 @@ struct Envelope: Codable, Equatable {
         key.isEmpty
           && fm.fileExists(atPath: vault.appendingPathComponent("fixture-approved").path),
         "Fixture denied")
-      return SymmetricKey(data: ct)
+      let fixtureKey = SymmetricKey(data: ct)
+      if let sealedSecret {
+        return try Envelope.recover(sealedSecret, with: fixtureKey, binding: binding)
+      }
+      return fixtureKey
     #else
       return try unlock(
         reason: reason,
