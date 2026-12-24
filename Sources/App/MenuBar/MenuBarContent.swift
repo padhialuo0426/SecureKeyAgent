@@ -5,11 +5,9 @@ import SwiftUI
 
 struct MenuBarContent: View {
   let store: Library
+  let monitor: ServiceStatusMonitor
   @Binding var showMenuBarExtra: Bool
   @Environment(\.openWindow) private var openWindow
-  @ViewState private var sshState: AgentState?
-  @ViewState private var gpgState: AgentState?
-  @ViewState private var controller = ServiceController()
 
   private var copyableKeys: [KeyInfo] {
     store.keys.filter { $0.provider == .ssh || $0.provider == .gpg || $0.supportsEnclaveSSH }
@@ -24,8 +22,8 @@ struct MenuBarContent: View {
   var body: some View {
     Group {
       if ManagerBuild.production {
-        statusRow(label: "SSH", state: sshState)
-        statusRow(label: "GPG", state: gpgState)
+        statusRow(label: "SSH", state: monitor.state(for: .ssh))
+        statusRow(label: "GPG", state: monitor.state(for: .gpg))
         if activeSessions > 0 || unattendedCount > 0 {
           Text(summaryLine)
         }
@@ -61,7 +59,7 @@ struct MenuBarContent: View {
         systemImage: "arrow.clockwise"
       ) {
         store.refresh()
-        refreshServices()
+        monitor.refresh()
       }
       Divider()
       Toggle(
@@ -78,7 +76,7 @@ struct MenuBarContent: View {
     }
     .onAppear {
       if store.inventory == nil { store.refresh() }
-      refreshServices()
+      monitor.refresh()
     }
   }
 
@@ -103,15 +101,5 @@ struct MenuBarContent: View {
     let text = state?.title ?? tr("Checking…", "检查中…", "檢查中…", "確認中…", "확인 중…")
     let icon = state == .running ? "checkmark.circle.fill" : "circle"
     Label("\(label) · \(text)", systemImage: icon)
-  }
-
-  private func refreshServices() {
-    guard ManagerBuild.production else { return }
-    Task {
-      async let ssh = try? controller.diagnose(.ssh).state
-      async let gpg = try? controller.diagnose(.gpg).state
-      sshState = await ssh
-      gpgState = await gpg
-    }
   }
 }

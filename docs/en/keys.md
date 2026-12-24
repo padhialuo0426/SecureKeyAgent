@@ -30,7 +30,8 @@ P-256 key agreement and ML-KEM keys offer **Check Key Pair** instead of file sig
 
 ## Managing your library
 
-- **Layout & shortcuts:** Drag the vertical divider between the key list and details pane to resize it — SecureKeyAgent remembers your column widths across relaunches. Right-click any key for quick actions, or click the version button at the bottom of the sidebar to open **About** (links to GitHub, the full Apache 2.0 license, and third-party notices).
+- **Layout & shortcuts:** Drag the vertical divider between the key list and details pane to resize it — SecureKeyAgent remembers your column widths across relaunches. Right-click any key for quick actions; the bottom-left of the sidebar shows live SSH/GPG service status, opens **About** from the version label, and opens **Settings** via the gear button (`⌘,`).
+- **One-click Git signing setup:** For any signing-capable OpenSSH, Secure Enclave P-256, or active GnuPG key, click **Copy Git Signing Setup** in the inspector or context menu to copy ready-to-run `git config --global` commands.
 - **Import an SSH or GPG key:** Click the import button in the toolbar and switch between **OpenSSH** and **GnuPG**:
   - **OpenSSH:** Choose an owner-only (`0600`) OpenSSH or PEM private key file (PKCS#1, SEC1 EC, PKCS#8, including Ed25519 PKCS#8), enter its passphrase if encrypted, and confirm its name. Active SSH services pick it up automatically without restarting.
   - **GnuPG:** Choose an owner-only (`0600`) `.asc` or `.gpg` OpenPGP private key file (with its passphrase if encrypted); SecureKeyAgent re-protects it under your Mac's Secure Enclave passphrase. Original files are always left untouched.

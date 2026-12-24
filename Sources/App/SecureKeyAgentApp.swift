@@ -5,11 +5,16 @@ import SwiftUI
 @main struct KeyManagerApp: App {
   @Environment(\.openWindow) private var openWindow
   @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
+  @AppStorage(ManagerLanguage.preferenceKey) private var appLanguage = AppLanguageOption.system.rawValue
   @ViewState private var store = Library()
+  @ViewState private var settingsNav = SettingsNavigation()
+  @ViewState private var serviceMonitor = ServiceStatusMonitor()
   private let updates = UpdateCenter.shared
   var body: some Scene {
     Window("SecureKeyAgent", id: "library") {
-      LibraryAccess(store: store).frame(minWidth: 880, minHeight: 560)
+      LibraryAccess(store: store, settingsNav: settingsNav, serviceMonitor: serviceMonitor)
+        .id(appLanguage)
+        .frame(minWidth: 880, minHeight: 560)
         .disabled(updates.busy)
         .onChange(of: updates.showWindow, initial: true) {
           if updates.showWindow {
@@ -32,20 +37,29 @@ import SwiftUI
           )
         }
       }
+    Settings {
+      SettingsView(
+        store: store, navigation: settingsNav, monitor: serviceMonitor, updates: updates
+      )
+      .id(appLanguage)
+    }
     MenuBarExtra(
       "SecureKeyAgent",
       systemImage: store.keys.contains(where: { $0.level == "auto" }) ? "lock.open.fill" : "key.fill",
       isInserted: $showMenuBarExtra
     ) {
-      MenuBarContent(store: store, showMenuBarExtra: $showMenuBarExtra)
+      MenuBarContent(
+        store: store, monitor: serviceMonitor, showMenuBarExtra: $showMenuBarExtra
+      )
+      .id(appLanguage)
     }
     .menuBarExtraStyle(.menu)
     #if SECURE_KEY_MANAGER && !INTEGRATION_FIXTURE
-      Window(UpdateView.title, id: "updates") { UpdateView(center: updates) }
+      Window(UpdateView.title, id: "updates") { UpdateView(center: updates).id(appLanguage) }
         .windowResizability(.contentSize)
         .restorationBehavior(.disabled)
     #endif
-    Window(AboutView.title, id: "about") { AboutView() }
+    Window(AboutView.title, id: "about") { AboutView().id(appLanguage) }
       .windowResizability(.contentSize)
       .restorationBehavior(.disabled)
   }
@@ -64,15 +78,24 @@ struct Emblem: View {
 struct LibraryView: View {
   private let defaults: UserDefaults
   @ViewState private var store: Library
-  @ViewState private var services = false
+  private let settingsNav: SettingsNavigation
+  private let serviceMonitor: ServiceStatusMonitor
   @ViewState private var sidebarSelection = "all"
   @ViewState private var columnVisibility: NavigationSplitViewVisibility = .all
   @ViewState private var initialSidebarWidth: CGFloat
-  @ViewState private var hoveringVersion = false
   @Environment(\.openWindow) private var openWindow
+  @Environment(\.openSettings) private var openSettings
+  @Environment(\.scenePhase) private var scenePhase
 
-  init(store: Library = Library(), defaults: UserDefaults = .standard) {
+  init(
+    store: Library = Library(),
+    settingsNav: SettingsNavigation = SettingsNavigation(),
+    serviceMonitor: ServiceStatusMonitor = ServiceStatusMonitor(),
+    defaults: UserDefaults = .standard
+  ) {
     self.defaults = defaults
+    self.settingsNav = settingsNav
+    self.serviceMonitor = serviceMonitor
     _store = State(initialValue: store)
     _initialSidebarWidth = State(
       initialValue: ColumnLayout.load(
@@ -105,38 +128,15 @@ struct LibraryView: View {
             .badge(store.keys.filter { $0.provider == p }.count).tag(p.rawValue)
           }
         }
-        if ManagerBuild.production {
-          Section(tr("Services", "服务", "服務", "サービス", "서비스")) {
-            Button {
-              services = true
-            } label: {
-              Label {
-                Text(ServicesView.title)
-              } icon: {
-                Image(systemName: "gearshape.2").foregroundStyle(.secondary)
-              }
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-          }
-        }
       }
       .listStyle(.sidebar)
       .safeAreaBar(edge: .bottom) {
-        Button("SecureKeyAgent " + AboutView.release) { openWindow(id: "about") }
-          .buttonStyle(.plain)
-          .foregroundStyle(.secondary)
-          .padding(.horizontal, 10)
-          .padding(.vertical, 6)
-          .background(
-            .primary.opacity(hoveringVersion ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 8)
-          )
-          .onHover { hoveringVersion = $0 }
-          .help(AboutView.title)
-          .accessibilityHint(AboutView.title)
-          .frame(maxWidth: .infinity)
-          .frame(height: 40)
+        SidebarFooter(
+          settingsNav: settingsNav,
+          serviceMonitor: serviceMonitor,
+          openAbout: { openWindow(id: "about") },
+          openSettings: { openSettings() }
+        )
       }
       .onChange(of: sidebarSelection) {
         let next = KeyModel.Provider(rawValue: sidebarSelection)
@@ -209,7 +209,7 @@ struct LibraryView: View {
           ToolbarSpacer(.fixed)
 
           ToolbarItem(placement: .primaryAction) {
-            AccessMenu(store: store, inventory: store.inventory)
+            AccessMenu(store: store, settingsNav: settingsNav, inventory: store.inventory)
               .disabled(store.inventory == nil)
           }
 
@@ -257,9 +257,16 @@ struct LibraryView: View {
     .onAppear {
       UpdateCenter.shared.library = store
       if store.inventory == nil { store.refresh() }
+      serviceMonitor.refresh()
+    }
+    .onChange(of: scenePhase) {
+      if scenePhase == .active { serviceMonitor.refresh() }
     }
     .onChange(of: UpdateCenter.shared.restoring) {
-      if !UpdateCenter.shared.restoring { store.refresh() }
+      if !UpdateCenter.shared.restoring {
+        store.refresh()
+        serviceMonitor.refresh()
+      }
     }
     .sheet(item: $model.rotation, onDismiss: store.presentQueuedSheet) {
       RotationSheet(plan: $0, store: store)
@@ -267,9 +274,8 @@ struct LibraryView: View {
     .sheet(isPresented: $model.showBackup) { BackupSheet(store: store) }
     .sheet(isPresented: $model.activity) { ActivityView(store: store) }
     .sheet(item: $model.certificateReview) { CertificateSheet(request: $0, store: store) }
-    .sheet(item: $model.overview) { LibraryOverview(store: store, tab: $0) }
+    .sheet(item: $model.overview) { LibraryOverview(store: store, settingsNav: settingsNav, tab: $0) }
     .sheet(item: $model.inspection) { BackupReportView(result: $0) }
-    .sheet(isPresented: $services, onDismiss: store.refresh) { ServicesView(store: store) }
     .sheet(isPresented: $model.importing) { SSHImportView(store: store) }
     .sheet(item: $model.exporting) { PrivateExportView(key: $0, store: store) }
     .sheet(item: $model.pending) { KeyConfirmation(action: $0, store: store) }
@@ -456,6 +462,11 @@ struct Inspector: View {
           )
           .font(.callout)
           .foregroundStyle(.secondary)
+        }
+        if GitConfig.canConfigureSigning(key) {
+          Button(GitConfig.title, systemImage: "chevron.left.forwardslash.chevron.right") {
+            store.copyGitConfig(key)
+          }.buttonStyle(.bordered)
         }
         if key.provider == .ssh {
           Button(Library.krlTitle, systemImage: "key.slash") { store.exportKRL(key) }

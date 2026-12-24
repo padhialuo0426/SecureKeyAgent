@@ -4,11 +4,19 @@ import SwiftUI
 
 struct LibraryAccess: View {
   let store: Library
+  let settingsNav: SettingsNavigation
+  let serviceMonitor: ServiceStatusMonitor
   // This only remembers the welcome screen. It grants no Keychain or signing access.
   @AppStorage("openedMainLibrary") private var opened = false
 
-  init(store: Library = Library()) {
+  init(
+    store: Library = Library(),
+    settingsNav: SettingsNavigation = SettingsNavigation(),
+    serviceMonitor: ServiceStatusMonitor = ServiceStatusMonitor()
+  ) {
     self.store = store
+    self.settingsNav = settingsNav
+    self.serviceMonitor = serviceMonitor
   }
 
   var body: some View {
@@ -43,58 +51,75 @@ struct LibraryAccess: View {
           .defaultAction)
       }.frame(maxWidth: 440).padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
-      LibraryView(store: store)
+      LibraryView(store: store, settingsNav: settingsNav, serviceMonitor: serviceMonitor)
     }
   }
 }
 
 struct AccessMenu: View {
   let store: Library
+  let settingsNav: SettingsNavigation
   let inventory: Inventory?
+  @Environment(\.openSettings) private var openSettings
+
+  private var activeCount: Int {
+    guard let inventory else { return 0 }
+    return LibraryOverview.active(inventory.keys, at: .now).count
+  }
 
   var body: some View {
     Menu {
-      Button(OverviewTab.access.title, systemImage: "lock.shield") { store.overview = .access }
-      Button(OverviewTab.expiry.title, systemImage: "calendar") { store.overview = .expiry }
-      if let inventory {
-        Divider()
-        Menu(
-          tr("Default", "默认策略", "預設政策", "既定", "기본 정책") + " · "
-            + policyName(inventory.defaultLevel)
+      Section(tr("Overview", "概览", "概覽", "概要", "개요")) {
+        Button {
+          store.overview = .access
+        } label: {
+          let count = activeCount
+          let title =
+            count > 0
+            ? OverviewTab.access.title + " · \(count)"
+            : OverviewTab.access.title
+          Label(title, systemImage: "lock.shield")
+        }
+        Button(OverviewTab.expiry.title, systemImage: "calendar") {
+          store.overview = .expiry
+        }
+      }
+
+      Section(tr("Temporary Approvals", "临时授权", "暫時授權", "一時承認", "임시 승인")) {
+        Button(
+          tr("Revoke All Temporary Approvals", "撤销全部临时授权", "撤銷全部暫時授權", "一時承認をすべて終了", "모든 임시 승인 취소"),
+          systemImage: "lock.fill"
         ) {
-          ForEach(["session", "always", "deny"], id: \.self) { level in
-            Button(policyName(level)) { store.perform(["policy", "default", level]) }
-              .disabled(level == inventory.defaultLevel)
-          }
+          store.lockAll()
         }
-        ForEach(["ssh", "gpg"], id: \.self) { group in
-          let minutes = group == "ssh" ? inventory.sshMinutes : inventory.gpgMinutes
-          Menu(group.uppercased() + " · L1 · " + String(minutes) + " min") {
-            ForEach([1, 2, 5, 10, 30], id: \.self) { value in
-              Button(String(value) + " min") { store.perform([group, "timeout", String(value)]) }
-                .disabled(minutes == value)
-            }
-          }
+        Button(
+          tr("Revoke SSH Approvals", "撤销 SSH 临时授权", "撤銷 SSH 暫時授權", "SSH の一時承認を終了", "SSH 임시 승인 취소"),
+          systemImage: "terminal"
+        ) {
+          store.perform(["ssh", "lock"])
+        }
+        Button(
+          tr("Revoke GPG Approvals", "撤销 GPG 临时授权", "撤銷 GPG 暫時授權", "GPG の一時承認を終了", "GPG 임시 승인 취소"),
+          systemImage: "envelope"
+        ) {
+          store.perform(["gpg", "lock"])
+        }
+        Button(
+          tr("End Hardware Approvals", "结束硬件密钥授权", "結束硬體金鑰授權", "ハードウェア鍵の承認を終了", "하드웨어 키 승인 종료"),
+          systemImage: "cpu"
+        ) {
+          store.lockHardware()
         }
       }
+
       Divider()
+
       Button(
-        tr(
-          "Revoke temporary SSH approvals", "撤销 SSH 临时授权", "撤銷 SSH 暫時授權", "SSH の一時承認を取り消す",
-          "SSH 임시 승인 취소")
+        tr("Policy & Timeout Settings…", "策略与时限设置…", "政策與時限設定…", "ポリシーと期限の設定…", "정책 및 시간 설정…"),
+        systemImage: "gearshape"
       ) {
-        store.perform(["ssh", "lock"])
-      }
-      Button(
-        tr(
-          "Revoke temporary GPG approvals", "撤销 GPG 临时授权", "撤銷 GPG 暫時授權", "GPG の一時承認を取り消す",
-          "GPG 임시 승인 취소")
-      ) {
-        store.perform(["gpg", "lock"])
-      }
-      Button(tr("End hardware approvals", "结束硬件密钥授权", "結束硬體金鑰授權", "ハードウェア鍵の承認を終了", "하드웨어 키 승인 종료"))
-      {
-        store.lockHardware()
+        settingsNav.open(.security)
+        openSettings()
       }
     } label: {
       Label(tr("Access", "访问策略", "存取政策", "アクセス", "접근 정책"), systemImage: "lock.shield")

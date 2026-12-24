@@ -123,7 +123,7 @@ struct Generator: View {
     }
   }
   var body: some View {
-    VStack(alignment: .leading, spacing: 18) {
+    VStack(alignment: .leading, spacing: 16) {
       HStack(spacing: 14) {
         Emblem(provider: provider)
         Text(
@@ -131,36 +131,51 @@ struct Generator: View {
         ).font(.title2.bold())
       }
       if let parent = draft.parent {
-        Text(parent.name + " · " + String(parent.fingerprint.suffix(16))).lineLimit(2)
+        Text(parent.name + " · " + String(parent.fingerprint.suffix(16)))
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+          .truncationMode(.middle)
       } else {
-        Picker(tr("Provider", "密钥类型", "金鑰類型", "種類", "유형"), selection: $provider) {
-          ForEach(KeyModel.Provider.allCases) { p in Text(p.title).tag(p) }
-        }.labelsHidden().pickerStyle(.segmented).disabled(draft.rotating != nil)
-          .onChange(of: provider) {
-            name = ""
-            choice = ""
-            size = 0
-            syncAlgorithmSelection()
-          }
+        LiquidGlassTabs(
+          options: KeyModel.Provider.allCases,
+          selection: $provider,
+          title: \.title
+        )
+        .disabled(draft.rotating != nil)
+        .opacity(draft.rotating != nil ? 0.55 : 1)
+        .onChange(of: provider) {
+          name = ""
+          choice = ""
+          size = 0
+          syncAlgorithmSelection()
+        }
       }
-      Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 14) {
+      Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
         if draft.parent == nil {
           GridRow {
-            Text(provider == .gpg ? "OpenPGP ID" : tr("Name", "名称", "名稱", "名前", "이름"))
-            TextField(provider == .gpg ? "Alex <alex@example.org>" : "work-laptop", text: $name)
-              .textFieldStyle(.roundedBorder)
-          }
-          if provider != .gpg {
-            GridRow {
-              Color.clear.frame(width: 1, height: 1)
-              Text("a–z   0–9   _   -     ·     1–48").font(.caption).foregroundStyle(
-                !name.isEmpty && !valid ? Color.orange : Color.secondary)
+            fieldLabel(provider == .gpg ? "OpenPGP ID" : tr("Name", "名称", "名稱", "名前", "이름"))
+            VStack(alignment: .leading, spacing: 4) {
+              TextField(provider == .gpg ? "Alex <alex@example.org>" : "work-laptop", text: $name)
+                .textFieldStyle(.roundedBorder)
+              Text(
+                provider == .gpg
+                  ? tr(
+                    "Name and email shown on the public certificate.",
+                    "公开证书上显示的姓名与邮箱。", "公開憑證上顯示的姓名與電子郵件。",
+                    "公開証明書に表示される名前とメール。", "공개 인증서에 표시되는 이름과 이메일.")
+                  : "a–z   0–9   _   -     ·     1–48"
+              )
+              .font(.caption)
+              .foregroundStyle(
+                provider != .gpg && !name.isEmpty && !valid ? Color.orange : Color.secondary
+              )
+              .lineLimit(1)
             }
           }
         }
         if provider == .gpg {
           GridRow {
-            Text(tr("Purpose", "用途", "用途", "用途", "용도"))
+            fieldLabel(tr("Purpose", "用途", "用途", "用途", "용도"))
             Picker(tr("Purpose", "用途", "用途", "用途", "용도"), selection: $usage) {
               ForEach(usageOptions, id: \.self) { use in
                 Text(
@@ -175,7 +190,7 @@ struct Generator: View {
           }
         }
         GridRow {
-          Text(tr("Algorithm", "算法", "演算法", "アルゴリズム", "알고리즘"))
+          fieldLabel(tr("Algorithm", "算法", "演算法", "アルゴリズム", "알고리즘"))
           Picker(tr("Algorithm", "算法", "演算法", "アルゴリズム", "알고리즘"), selection: $choice) {
             if algorithms.isEmpty { Text("—").tag("") }
             ForEach(algorithms) { a in Text(a.title + (a.legacy ? " ⚠︎" : "")).tag(a.id) }
@@ -184,15 +199,20 @@ struct Generator: View {
         }
         if let spec, !spec.sizes.isEmpty {
           GridRow {
-            Text(tr("Bits", "位数", "位元", "ビット数", "비트"))
-            Picker(tr("Bits", "位数", "位元", "ビット数", "비트"), selection: $size) {
-              ForEach(spec.sizes, id: \.self) { n in Text(String(n)).tag(n) }
-            }.pickerStyle(.segmented).labelsHidden()
+            fieldLabel(tr("Bits", "位数", "位元", "ビット数", "비트"))
+            let bitOptions = spec.sizes.map(BitSizeOption.init)
+            LiquidGlassTabs(
+              options: bitOptions,
+              selection: Binding(
+                get: { BitSizeOption(value: bits) },
+                set: { size = $0.value }
+              )
+            ) { String($0.value) }
           }
         }
         if supportsNativePEM {
           GridRow {
-            Text(tr("Format", "格式", "格式", "形式", "형식"))
+            fieldLabel(tr("Format", "格式", "格式", "形式", "형식"))
             LiquidGlassTabs(options: KeyInfo.PrivateExportFormat.allCases, selection: $sshFormat) {
               switch $0 {
               case .openssh: "OpenSSH"
@@ -204,7 +224,7 @@ struct Generator: View {
         }
         if provider == .gpg {
           GridRow {
-            Text(tr("Expires", "有效期", "有效期限", "有効期限", "만료"))
+            fieldLabel(tr("Expires", "有效期", "有效期限", "有効期限", "만료"))
             Picker(tr("Expires", "有效期", "有效期限", "有効期限", "만료"), selection: $expiry) {
               Text(tr("1 day", "1 天", "1 天", "1 日", "1일")).tag("1d")
               Text(tr("1 year", "1 年", "1 年", "1 年", "1년")).tag("1y")
@@ -215,14 +235,16 @@ struct Generator: View {
           }
         } else if let spec {
           GridRow {
-            Text(tr("Purpose", "用途", "用途", "用途", "용도"))
+            fieldLabel(tr("Purpose", "用途", "用途", "用途", "용도"))
             Text(spec.roles.map(roleName).joined(separator: " · ")).foregroundStyle(.secondary)
           }
         }
       }
+      Spacer(minLength: 0)
       Label(note, systemImage: spec?.legacy == true ? "exclamationmark.triangle" : "info.circle")
         .font(.callout).foregroundStyle(spec?.legacy == true ? Color.orange : Color.secondary)
-        .fixedSize(horizontal: false, vertical: true).frame(minHeight: 44, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
       HStack {
         Spacer()
         Button(tr("Cancel", "取消", "取消", "キャンセル", "취소")) { dismiss() }.keyboardShortcut(
@@ -244,7 +266,19 @@ struct Generator: View {
         }.buttonStyle(.borderedProminent).tint(.slateAccent).keyboardShortcut(.defaultAction)
           .disabled(!valid || spec == nil)
       }
-    }.padding(26).frame(width: 500)
-      .onAppear { syncAlgorithmSelection() }
+    }
+    .padding(24)
+    .frame(width: 500, height: draft.parent == nil ? 468 : 370)
+    .onAppear { syncAlgorithmSelection() }
   }
+
+  private func fieldLabel(_ text: String) -> some View {
+    Text(text)
+      .frame(width: 92, alignment: .leading)
+  }
+}
+
+private struct BitSizeOption: Hashable, Identifiable {
+  let value: Int
+  var id: Int { value }
 }

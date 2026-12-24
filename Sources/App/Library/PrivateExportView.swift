@@ -83,6 +83,8 @@ struct PrivateExportView: View {
         Text(formatHint)
           .font(.caption)
           .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, minHeight: 30, alignment: .topLeading)
       }
 
       VStack(alignment: .leading, spacing: 8) {

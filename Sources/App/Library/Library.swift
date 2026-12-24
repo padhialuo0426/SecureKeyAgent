@@ -456,6 +456,25 @@ struct Draft: Identifiable {
       self.copy(text.trimmingCharacters(in: .newlines))
     }
   }
+  func copyGitConfig(_ key: KeyInfo) {
+    guard GitConfig.canConfigureSigning(key) else { return }
+    if key.provider == .gpg {
+      if let commands = GitConfig.commands(for: key) {
+        copy(commands)
+      }
+      return
+    }
+    run {
+      let args = key.supportsEnclaveSSH ? ["keys", "ssh-public", key.id] : ["keys", "public", key.id]
+      let data = try await self.call(args)
+      guard let text = String(data: data, encoding: .utf8),
+        let commands = GitConfig.commands(for: key, publicKey: text)
+      else {
+        throw RequestError("Public key is not text")
+      }
+      self.copy(commands)
+    }
+  }
   static var krlTitle: String {
     tr(
       "Export SSH Revocation List…", "导出 SSH 吊销列表…", "匯出 SSH 撤銷清單…", "SSH 失効リストを書き出す…",

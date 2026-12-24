@@ -14,10 +14,10 @@ import Testing
     let job = try #require(
       PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
     #expect(job["Label"] as? String == agent.label)
-    #expect(job["BundleProgram"] as? String == "Contents/Helpers/secure-key-agent-manager")
+    #expect(job["BundleProgram"] as? String == "Contents/Helpers/skamgr")
     #expect(
       job["ProgramArguments"] as? [String] == [
-        "secure-key-agent-manager", "_service", "run", agent.rawValue,
+        "skamgr", "_service", "run", agent.rawValue,
       ])
     #expect(job["KeepAlive"] as? Bool == true)
     #expect(job["RunAtLoad"] as? Bool == true)

@@ -59,6 +59,7 @@ import Testing
   window.contentView = host
 
   try await layout(host)
+  try await layout(host)
   let split = try #require(innerSplitView(in: host))
   try #require(split.arrangedSubviews.count == 2)
 

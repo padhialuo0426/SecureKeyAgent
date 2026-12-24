@@ -35,22 +35,34 @@ extension ServiceDiagnostic {
   }
 }
 
-struct ServicesView: View {
-  let store: Library
-  @Environment(\.dismiss) private var dismiss
-  @Environment(\.scenePhase) private var phase
-  @ViewState private var controller = ServiceController()
-  @ViewState private var diagnostics = [BackgroundAgent: ServiceDiagnostic]()
-  private var states: [BackgroundAgent: AgentState] { diagnostics.mapValues(\.state) }
-  @ViewState private var source = "all"
-  @ViewState private var busy = false
-  @ViewState private var problem: String?
-  @ViewState private var copied = false
-  @ViewState private var copiedEndpoint: BackgroundAgent?
-
+enum ServicesView {
   static var title: String {
     tr("Background Services", "后台服务", "背景服務", "バックグラウンドサービス", "백그라운드 서비스")
   }
+
+  static func setup(for folder: URL) -> String {
+    let escaped = folder.path.replacingOccurrences(of: "'", with: "'\\''")
+    return """
+      export PATH='\(escaped)':"$PATH"
+      export SSH_AUTH_SOCK="$HOME/\(ManagerBuild.mainDirectory)/agent.sock"
+      export GNUPGHOME="$HOME/\(ManagerBuild.mainDirectory)/gpg"
+      """
+  }
+}
+
+struct ServicesPanel: View {
+  let store: Library
+  let monitor: ServiceStatusMonitor
+  @Environment(\.scenePhase) private var phase
+  @ViewState private var controller = ServiceController()
+  @ViewState private var source = "all"
+  @ViewState private var busy = false
+  @ViewState private var problem: String?
+  @ViewState private var copiedEndpoint: BackgroundAgent?
+
+  private var diagnostics: [BackgroundAgent: ServiceDiagnostic] { monitor.diagnostics }
+  private var states: [BackgroundAgent: AgentState] { monitor.states }
+
   private var choices: [KeyInfo] {
     store.keys.filter { ["named", "local"].contains($0.protection) }
   }
@@ -61,14 +73,22 @@ struct ServicesView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      Text(Self.title).font(.title2.bold())
-      Text(
-        tr(
-          "Services start at login and keep running after the window closes.",
-          "在登录时启动，退出应用后继续运行。", "登入時啟動，退出應用程式後繼續執行。",
-          "ログイン時に起動し、アプリ終了後も動作します。", "로그인 시 시작하며 앱 종료 후에도 계속 실행됩니다.")
-      )
-      .foregroundStyle(.secondary)
+      HStack(alignment: .firstTextBaseline) {
+        Text(
+          tr(
+            "Services start at login and keep running after the window closes.",
+            "在登录时启动，退出应用后继续运行。", "登入時啟動，退出應用程式後繼續執行。",
+            "ログイン時に起動し、アプリ終了後も動作します。", "로그인 시 시작하며 앱 종료 후에도 계속 실행됩니다.")
+        )
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        Spacer(minLength: 8)
+        if busy { ProgressView().controlSize(.small) }
+        Button(tr("Refresh", "刷新", "重新整理", "更新", "새로 고침")) { refresh() }
+          .buttonStyle(.bordered)
+          .controlSize(.small)
+      }
+
       ForEach(BackgroundAgent.allCases) { agent in
         GroupBox {
           VStack(alignment: .leading, spacing: 10) {
@@ -167,30 +187,11 @@ struct ServicesView: View {
           }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
         }
       }
-      HStack {
-        Button(
-          copied
-            ? tr("Copied", "已复制", "已複製", "コピー済み", "복사됨")
-            : tr("Copy terminal setup", "复制终端配置", "複製終端設定", "端末設定をコピー", "터미널 설정 복사")
-        ) {
-          store.copy(Self.setup(for: Backend.tool.deletingLastPathComponent()))
-          copied = true
-        }
-        Button(tr("Refresh", "刷新", "重新整理", "更新", "새로 고침")) { refresh() }
-        if busy { ProgressView().controlSize(.small) }
-        Spacer()
-        Button(tr("Done", "完成", "完成", "完了", "완료")) { dismiss() }.keyboardShortcut(.cancelAction)
-      }
     }
     .buttonStyle(.bordered)
-    .padding(24).frame(width: 540).disabled(busy).interactiveDismissDisabled(busy)
+    .disabled(busy)
     .onAppear { refresh() }
     .onChange(of: phase) { if phase == .active { refresh() } }
-    .task(id: copied) {
-      guard copied else { return }
-      try? await Task.sleep(for: .seconds(2))
-      if !Task.isCancelled { copied = false }
-    }
     .task(id: copiedEndpoint) {
       guard copiedEndpoint != nil else { return }
       try? await Task.sleep(for: .seconds(1.5))
@@ -204,15 +205,6 @@ struct ServicesView: View {
     } message: {
       Text(problem ?? "")
     }
-  }
-
-  static func setup(for folder: URL) -> String {
-    let escaped = folder.path.replacingOccurrences(of: "'", with: "'\\''")
-    return """
-      export PATH='\(escaped)':"$PATH"
-      export SSH_AUTH_SOCK="$HOME/\(ManagerBuild.mainDirectory)/agent.sock"
-      export GNUPGHOME="$HOME/\(ManagerBuild.mainDirectory)/gpg"
-      """
   }
 
   private func repair(_ agent: BackgroundAgent) {
@@ -300,10 +292,10 @@ struct ServicesView: View {
       for agent in agents {
         switch reports[agent] {
         case .success(let report):
-          diagnostics[agent] = report
+          monitor.update(agent, report: report)
           if report.state == .running { UpdateCenter.shared.resolved(agent) }
         case .failure(let error):
-          diagnostics[agent] = nil
+          monitor.update(agent, report: nil)
           problem = agent.rawValue.uppercased() + " · " + error.localizedDescription
         case nil: break
         }
@@ -312,11 +304,7 @@ struct ServicesView: View {
         switch selectionOutcome {
         case .success(let saved):
           let validTags = Set(["all", "imported"] + choices.map(\.id))
-          if !validTags.contains(saved) {
-            source = "all"
-          } else {
-            source = saved
-          }
+          source = validTags.contains(saved) ? saved : "all"
         case .failure(let error):
           problem = error.localizedDescription
         }
@@ -338,6 +326,7 @@ struct ServicesView: View {
       } catch { problem = error.localizedDescription }
       busy = false
       refresh()
+      store.refresh()
     }
   }
 }

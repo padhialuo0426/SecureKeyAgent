@@ -33,7 +33,7 @@ cmp Sources/ThirdParty/Argon2/LICENSE "$app/Contents/Resources/Argon2-LICENSE.tx
 cmp NOTICE "$app/Contents/Resources/NOTICE.txt"
 cmp Resources/Updates/allowed_signers "$app/Contents/Resources/UpdateSigners"
 helpers="$app/Contents/Helpers"
-for binary in "$app/Contents/MacOS/KeyManager" "$helpers/secure-key-agent-manager"; do
+for binary in "$app/Contents/MacOS/KeyManager" "$helpers/skamgr"; do
   if LC_ALL=C grep -aFq "/Users/" "$binary"; then
     echo "Local build path found in $(basename "$binary")" >&2
     exit 1
@@ -42,14 +42,18 @@ done
 for agent in ssh gpg; do
   plist="$app/Contents/Library/LaunchAgents/local.SecureKeyAgent.manager.$agent.plist"
   plutil -lint "$plist"
-  test "$(plutil -extract BundleProgram raw "$plist")" = "Contents/Helpers/secure-key-agent-manager"
+  test "$(plutil -extract BundleProgram raw "$plist")" = "Contents/Helpers/skamgr"
   test "$(plutil -extract ProgramArguments.1 raw "$plist")" = "_service"
   test "$(plutil -extract ProgramArguments.2 raw "$plist")" = "run"
   test "$(plutil -extract ProgramArguments.3 raw "$plist")" = "$agent"
 done
-for link in ska secure-key-agent askpass named-askpass job-askpass pinentry; do
-  test "$(readlink "$helpers/$link")" = secure-key-agent-manager
+for link in ska askpass named-askpass job-askpass pinentry; do
+  test "$(readlink "$helpers/$link")" = skamgr
 done
+if [ -e "$helpers/secure-key-agent" ] || [ -L "$helpers/secure-key-agent" ]; then
+  echo "Legacy secure-key-agent symlink must not be bundled" >&2
+  exit 1
+fi
 test "$("$helpers/ska" vault-path)" = "$HOME/.local/share/secure-key-agent"
 "$helpers/ska" security-status
 for file in "$helpers/gpg" "$helpers/gpg-agent" "$app"/Contents/Frameworks/*.dylib; do

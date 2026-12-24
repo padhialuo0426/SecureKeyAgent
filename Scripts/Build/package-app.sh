@@ -9,7 +9,7 @@ case "${2:-}" in
   manager)
     name="SecureKeyAgent"
     identifier="local.SecureKeyAgent.manager"
-    helper="secure-key-agent-manager"
+    helper="skamgr"
     expected="$HOME/.local/share/secure-key-agent"
     swift build --scratch-path .build/manager -c release -Xswiftc -DSECURE_KEY_MANAGER
     bin=$(swift build --scratch-path .build/manager -c release --show-bin-path)
@@ -44,7 +44,7 @@ if [ "$2" = manager ]; then
     install -m 644 "$file" "$agents/"
   done
   minimum=$(python3 Scripts/Build/bundle-gnupg.py "$app/Contents" "$1")
-  for role in ska secure-key-agent named-askpass askpass job-askpass pinentry; do
+  for role in ska named-askpass askpass job-askpass pinentry; do
     ln -sfn "$helper" "$app/Contents/Helpers/$role"
   done
 fi
@@ -56,8 +56,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>KeyManager</string>
 <key>CFBundleName</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$identifier</string>
-<key>CFBundleVersion</key><string>17</string>
-<key>CFBundleShortVersionString</key><string>1.4.0</string>
+<key>CFBundleVersion</key><string>18</string>
+<key>CFBundleShortVersionString</key><string>1.4.1</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Keys</string>
 <key>CFBundleIconName</key><string>Keys</string>

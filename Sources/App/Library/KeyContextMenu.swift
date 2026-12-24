@@ -20,6 +20,11 @@ struct KeyContextMenu: View {
         store.copyPublic(key)
       }
     }
+    if GitConfig.canConfigureSigning(key) {
+      Button(GitConfig.title, systemImage: "chevron.left.forwardslash.chevron.right") {
+        store.copyGitConfig(key)
+      }
+    }
     Button(
       tr("Export Public Key…", "导出公钥…", "匯出公開金鑰…", "公開鍵を書き出す…", "공개 키 내보내기…"),
       systemImage: "square.and.arrow.up"

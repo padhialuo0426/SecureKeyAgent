@@ -148,7 +148,9 @@ struct BackupSheet: View {
       Label(Self.title, systemImage: "externaldrive.badge.timemachine").font(.title2.bold())
       LiquidGlassTabs(options: BackupMode.allCases, selection: $mode) { $0.name }
         .onChange(of: mode) { reset() }
-      if mode == .save {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 14) {
+          if mode == .save {
         Picker(tr("Scope", "备份范围", "備份範圍", "対象", "범위"), selection: $selection) {
           Text(tr("Entire library", "整个密钥库", "整個金鑰庫", "ライブラリ全体", "전체 보관함")).tag("")
           ForEach(store.keys.filter(\.canExportPrivate)) { item in
@@ -318,6 +320,9 @@ struct BackupSheet: View {
           }
         }
       }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
       HStack {
         Spacer()
         Button(tr("Cancel", "取消", "取消", "キャンセル", "취소")) { dismiss() }.keyboardShortcut(
@@ -331,16 +336,18 @@ struct BackupSheet: View {
                 portable: portable)
           )
       }
-    }.textFieldStyle(.roundedBorder).controlSize(.large).fixedSize(
-      horizontal: false, vertical: true
-    ).frame(width: 510).padding(24)
-      .animation(.easeInOut(duration: 0.16), value: mode)
-      .animation(.easeInOut(duration: 0.16), value: target)
-      .onDisappear {
-        password = ""
-        again = ""
-        confirmation = ""
-      }
+    }
+    .textFieldStyle(.roundedBorder)
+    .controlSize(.large)
+    .frame(width: 510, height: 540)
+    .padding(24)
+    .animation(.easeInOut(duration: 0.16), value: mode)
+    .animation(.easeInOut(duration: 0.16), value: target)
+    .onDisappear {
+      password = ""
+      again = ""
+      confirmation = ""
+    }
   }
   private func choose() {
     let panel: NSSavePanel = mode == .save ? NSSavePanel() : NSOpenPanel()

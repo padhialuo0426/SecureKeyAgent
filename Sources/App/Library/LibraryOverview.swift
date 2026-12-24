@@ -51,7 +51,7 @@ struct ExpiryLabel: View {
   }
 }
 
-enum OverviewTab: String, Identifiable {
+enum OverviewTab: String, CaseIterable, Identifiable {
   case access, expiry
   var id: String { rawValue }
   var title: String {
@@ -71,9 +71,7 @@ struct LibraryStatusOverlay: View {
         $0.provider == .gpg && !$0.isRevoked
           && ExpiryStatus.status($0.expires, now: timeline.date).warning
       }.count
-      let warnings = store.inventory?.warnings ?? []
-      let hasContent =
-        expiryCount > 0 || store.busy || !store.notice.isEmpty || !warnings.isEmpty
+      let hasContent = expiryCount > 0 || store.busy || !store.notice.isEmpty
       if hasContent {
         GlassEffectContainer(spacing: 8) {
           HStack(alignment: .center, spacing: 8) {
@@ -84,22 +82,6 @@ struct LibraryStatusOverlay: View {
                 Label(
                   OverviewTab.expiry.title + " · " + String(expiryCount),
                   systemImage: "calendar.badge.exclamationmark"
-                )
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-              }
-              .buttonStyle(.plain)
-              .glassEffect(.regular.interactive(), in: .capsule)
-            }
-            if !warnings.isEmpty {
-              Button {
-                store.problem = warnings.joined(separator: "\n")
-              } label: {
-                Label(
-                  tr("Library warnings", "密钥库警告", "金鑰庫警告", "警告", "경고"),
-                  systemImage: "exclamationmark.triangle.fill"
                 )
                 .font(.callout.weight(.medium))
                 .foregroundStyle(.orange)
@@ -144,75 +126,285 @@ struct LibraryStatusOverlay: View {
 struct LibraryOverview: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.colorSchemeContrast) private var contrast
-  let store: Library
-  @ViewState var tab: OverviewTab
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.openSettings) private var openSettings
+  let store: Library
+  let settingsNav: SettingsNavigation
+  @ViewState var tab: OverviewTab
+  @ViewState private var showWarnings = false
+
+  init(
+    store: Library,
+    settingsNav: SettingsNavigation = SettingsNavigation(),
+    tab: OverviewTab
+  ) {
+    self.store = store
+    self.settingsNav = settingsNav
+    _tab = State(initialValue: tab)
+  }
 
   static func active(_ keys: [KeyInfo], at now: Date) -> [KeyInfo] {
     keys.filter { key in
       key.level == "auto" || key.sessions?.contains(where: { $0.expires > now }) == true
     }
   }
+
   var body: some View {
-    VStack(spacing: 14) {
-      Picker("", selection: $tab) {
-        Text(OverviewTab.access.title).tag(OverviewTab.access)
-        Text(OverviewTab.expiry.title).tag(OverviewTab.expiry)
-      }.labelsHidden().pickerStyle(.segmented)
-      TimelineView(.periodic(from: .now, by: tab == .access ? 15 : 60)) { clock in
-        let keys =
-          tab == .access
-          ? Self.active(store.keys, at: clock.date)
-          : store.keys.filter { $0.provider == .gpg }.sorted { a, b in
-            (a.expires.flatMap { $0 > 0 ? $0 : nil } ?? .max)
-              < (b.expires.flatMap { $0 > 0 ? $0 : nil } ?? .max)
+    TimelineView(.periodic(from: .now, by: tab == .access ? 15 : 60)) { clock in
+      let now = clock.date
+      let activeKeys = Self.active(store.keys, at: now)
+      let gpgKeys = store.keys.filter { $0.provider == .gpg }.sorted { a, b in
+        (a.expires.flatMap { $0 > 0 ? $0 : nil } ?? .max)
+          < (b.expires.flatMap { $0 > 0 ? $0 : nil } ?? .max)
+      }
+      let l0Count = store.keys.filter { $0.level == "auto" }.count
+      let sessionCount = store.keys.reduce(0) { sum, key in
+        sum + (key.sessions?.filter { $0.expires > now }.count ?? 0)
+      }
+      let hasTemporary = sessionCount > 0 || store.keys.contains { $0.temporaryGrant == true }
+      let warnings = store.inventory?.warnings ?? []
+
+      VStack(alignment: .leading, spacing: 14) {
+        HStack(alignment: .center, spacing: 10) {
+          Image(systemName: tab == .access ? "lock.shield.fill" : "calendar.badge.clock")
+            .font(.title2)
+            .foregroundStyle(Color.slateAccent)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(tab.title).font(.title3.bold())
+            Text(
+              tab == .access
+                ? tr(
+                  "Live L0 unattended keys and active L1 temporary sessions.",
+                  "当前处于无人值守（L0）或活跃临时会话（L1）的密钥状态。",
+                  "目前處於無人值守（L0）或活躍暫時工作階段（L1）的金鑰狀態。",
+                  "現在有効な無人利用（L0）鍵と一時承認（L1）セッションの一覧。",
+                  "현재 무인 사용(L0) 키 및 활성 임시 승인(L1) 세션 현황.")
+                : tr(
+                  "Expiration timeline across all OpenPGP primary keys and subkeys.",
+                  "所有 OpenPGP 主密钥与子密钥的有效期和吊销状态。",
+                  "所有 OpenPGP 主金鑰與子金鑰的有效期限與撤銷狀態。",
+                  "すべての OpenPGP 主鍵・副鍵の有効期限と失効状態。",
+                  "모든 OpenPGP 기본 키 및 하위 키의 만료 일정과 폐기 상태.")
+            )
+            .font(.callout)
+            .foregroundStyle(.secondary)
           }
-        if keys.isEmpty {
-          ContentUnavailableView(
-            tr("No matching keys", "没有符合条件的密钥", "沒有符合條件的金鑰", "該当する鍵なし", "해당 키 없음"),
-            systemImage: "key")
-        } else {
-          List(keys) { key in
-            VStack(alignment: .leading, spacing: 6) {
-              HStack {
-                Text(key.name).font(.headline).lineLimit(1)
-                Spacer()
-                Button(tr("Details", "详情", "詳細資訊", "詳細", "상세 정보"), systemImage: "arrow.up.right") {
-                  store.search = ""
-                  store.filter = key.provider
-                  store.selected = key.id
-                  dismiss()
-                }
+          Spacer()
+        }
+
+        LiquidGlassTabs(options: OverviewTab.allCases, selection: $tab, title: \.title)
+
+        summaryStrip(
+          now: now,
+          l0Count: l0Count,
+          sessionCount: sessionCount,
+          gpgKeys: gpgKeys
+        )
+
+        Group {
+          if tab == .access {
+            if activeKeys.isEmpty {
+              VStack(spacing: 10) {
+                Image(systemName: "checkmark.shield.fill")
+                  .font(.system(size: 34))
+                  .foregroundStyle(.green)
+                Text(
+                  tr(
+                    "All keys require approval", "所有密钥均受控", "所有金鑰皆受控",
+                    "すべての鍵は承認が必要です", "모든 키가 승인 보호 중")
+                )
+                .font(.headline)
+                Text(
+                  tr(
+                    "No unattended (L0) keys or active L1 temporary sessions right now. Keys will ask for approval when used.",
+                    "当前没有无人值守（L0）密钥或活跃的 L1 临时会话，使用时将按策略请求 Touch ID 或密码验证。",
+                    "目前沒有無人值守（L0）金鑰或活躍的 L1 暫時工作階段，使用時將按政策請求驗證。",
+                    "無人利用（L0）や有効な L1 一時承認はありません。使用時はポリシーに従い承認を求めます。",
+                    "현재 무인 사용(L0) 키나 활성 L1 임시 세션이 없습니다. 사용 시 정책에 따라 승인을 요청합니다.")
+                )
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
               }
-              Text(
-                key.provider.title + " · " + key.roles.map(roleName).joined(separator: " / ")
-                  + " · " + key.fingerprint.suffix(16)
-              ).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-              if tab == .expiry {
-                ExpiryLabel(key: key, now: clock.date)
-              } else {
-                access(key, now: clock.date)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+              .padding(24)
+            } else {
+              List(activeKeys) { key in
+                keyRow(key, now: now)
               }
-            }.padding(.vertical, 6)
-          }.listStyle(.inset)
+              .listStyle(.inset)
+            }
+          } else {
+            if gpgKeys.isEmpty {
+              ContentUnavailableView(
+                tr("No OpenPGP keys", "暂无 OpenPGP 密钥", "暫無 OpenPGP 金鑰", "OpenPGP 鍵がありません", "OpenPGP 키 없음"),
+                systemImage: "envelope.badge.shield.half.filled",
+                description: Text(
+                  tr(
+                    "Create or import an OpenPGP key to track certificate and subkey expiration dates here.",
+                    "新建或导入 OpenPGP 密钥后，可在此统一查看主密钥和子密钥的到期时间。",
+                    "建立或匯入 OpenPGP 金鑰後，可在此統一檢視主金鑰與子金鑰的到期時間。",
+                    "OpenPGP 鍵を作成または読み込むと、ここで有効期限を一覧できます。",
+                    "OpenPGP 키를 생성하거나 가져오면 여기서 만료일을 확인할 수 있습니다.")))
+            } else {
+              List(gpgKeys) { key in
+                keyRow(key, now: now)
+              }
+              .listStyle(.inset)
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+        .overlay {
+          RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+
+        if !warnings.isEmpty {
+          DisclosureGroup(isExpanded: $showWarnings) {
+            VStack(alignment: .leading, spacing: 4) {
+              ForEach(warnings, id: \.self) { warning in
+                Text("• " + warning)
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                  .textSelection(.enabled)
+              }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 4)
+          } label: {
+            Label(
+              tr(
+                "\(warnings.count) library note(s) during scan",
+                "扫描密钥库时发现 \(warnings.count) 条提醒",
+                "掃描金鑰庫時發現 \(warnings.count) 則提醒",
+                "スキャン時の注意事項（\(warnings.count) 件）",
+                "보관함 스캔 알림 \(warnings.count)건"),
+              systemImage: "exclamationmark.triangle.fill"
+            )
+            .font(.callout)
+            .foregroundStyle(.orange)
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 6)
+          .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        }
+
+        HStack(spacing: 8) {
+          Button(tr("Refresh", "刷新", "重新整理", "更新", "새로 고침")) { store.refresh() }
+          if tab == .access && hasTemporary {
+            Button(
+              tr("Revoke All Temporary", "撤销全部临时授权", "撤銷全部暫時授權", "一時承認をすべて終了", "임시 승인 모두 취소")
+            ) {
+              store.lockAll()
+            }
+          }
+          if store.busy { ProgressView().controlSize(.small) }
+          Spacer()
+          Button(tr("Security Settings…", "安全策略设置…", "安全政策設定…", "セキュリティ設定…", "보안 설정…")) {
+            dismiss()
+            settingsNav.open(.security)
+            openSettings()
+          }
+          Button(tr("Done", "完成", "完成", "完了", "완료")) { dismiss() }
+            .keyboardShortcut(.cancelAction)
         }
       }
-      if store.inventory?.warnings.isEmpty == false {
-        Text(
-          tr(
-            "Some entries could not be checked. Review library warnings.", "部分条目无法检查，请查看密钥库警告。",
-            "部分項目無法檢查，請查看警告。", "一部の項目を確認できません。", "일부 항목을 확인하지 못했습니다.")
-        ).foregroundStyle(.orange)
-      }
-      HStack {
-        Button(tr("Refresh", "刷新", "重新整理", "更新", "새로 고침")) { store.refresh() }
-        if store.busy { ProgressView().controlSize(.small) }
-        Spacer()
-        Button(tr("Done", "完成", "完成", "完了", "완료")) { dismiss() }.keyboardShortcut(.cancelAction)
-      }
-    }.buttonStyle(.bordered).padding(20).frame(width: 625, height: 485).disabled(store.busy)
+      .buttonStyle(.bordered)
+      .padding(20)
+      .frame(width: 620, height: 480)
+      .disabled(store.busy)
       .interactiveDismissDisabled(store.busy)
-      .onAppear { store.refresh() }
+    }
+    .onAppear { store.refresh() }
+  }
+
+  @ViewBuilder private func summaryStrip(
+    now: Date,
+    l0Count: Int,
+    sessionCount: Int,
+    gpgKeys: [KeyInfo]
+  ) -> some View {
+    if tab == .access {
+      let defaultPolicy = store.inventory.map { policyName($0.defaultLevel) } ?? "—"
+      let timeoutDetail = store.inventory.map { "SSH \($0.sshMinutes)m · GPG \($0.gpgMinutes)m" } ?? ""
+      HStack(spacing: 10) {
+        OverviewMetricCard(
+          title: tr("Default Policy", "默认策略", "預設政策", "既定ポリシー", "기본 정책"),
+          value: defaultPolicy,
+          subtitle: timeoutDetail,
+          accent: .secondary
+        )
+        OverviewMetricCard(
+          title: tr("L0 Unattended", "L0 无人值守", "L0 無人值守", "L0 無人利用", "L0 무인 사용"),
+          value: "\(l0Count)",
+          subtitle: tr("Total keys: \(store.keys.count)", "总密钥数：\(store.keys.count)", "總金鑰數：\(store.keys.count)", "全鍵数: \(store.keys.count)", "전체 키: \(store.keys.count)"),
+          accent: l0Count > 0 ? Color.unattended(scheme: scheme, contrast: contrast) : .green
+        )
+        OverviewMetricCard(
+          title: tr("L1 Active Sessions", "L1 活跃会话", "L1 活躍工作階段", "L1 有効セッション", "L1 활성 세션"),
+          value: "\(sessionCount)",
+          subtitle: sessionCount > 0
+            ? tr("Temporary approvals active", "临时授权生效中", "暫時授權生效中", "一時承認が有効", "임시 승인 활성")
+            : tr("No active sessions", "当前无活跃会话", "目前無活躍工作階段", "有効なセッションなし", "활성 세션 없음"),
+          accent: sessionCount > 0 ? .slateAccent : .secondary
+        )
+      }
+    } else {
+      let warningCount = gpgKeys.filter {
+        !$0.isRevoked && ExpiryStatus.status($0.expires, now: now).warning
+      }.count
+      let revokedCount = gpgKeys.filter(\.isRevoked).count
+      let healthyCount = max(0, gpgKeys.count - warningCount - revokedCount)
+      HStack(spacing: 10) {
+        OverviewMetricCard(
+          title: tr("Valid", "正常有效", "正常有效", "有効", "유효"),
+          value: "\(healthyCount)",
+          subtitle: tr("OpenPGP entries", "OpenPGP 条目", "OpenPGP 項目", "OpenPGP エントリ", "OpenPGP 항목"),
+          accent: .green
+        )
+        OverviewMetricCard(
+          title: tr("Expiring / Expired", "临期 / 已过期", "即將到期 / 已過期", "期限間近・切れ", "만료 임박 / 만료"),
+          value: "\(warningCount)",
+          subtitle: tr("Within 30 days", "30 天内到期或已过期", "30 天內到期或已過期", "30 日以内または期限切れ", "30일 이내 또는 만료"),
+          accent: warningCount > 0 ? .orange : .secondary
+        )
+        OverviewMetricCard(
+          title: ExpiryLabel.revoked,
+          value: "\(revokedCount)",
+          subtitle: tr("Permanently revoked", "已永久吊销", "已永久撤銷", "失効済み", "영구 폐기됨"),
+          accent: revokedCount > 0 ? Color.removalText : .secondary
+        )
+      }
+    }
+  }
+
+  @ViewBuilder private func keyRow(_ key: KeyInfo, now: Date) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack {
+        Emblem(provider: key.provider, size: 24)
+        Text(key.name).font(.headline).lineLimit(1)
+        Spacer()
+        Button(tr("Details", "详情", "詳細資訊", "詳細", "상세 정보"), systemImage: "arrow.up.right") {
+          store.search = ""
+          store.filter = key.provider
+          store.selected = key.id
+          dismiss()
+        }
+        .controlSize(.small)
+      }
+      Text(
+        key.provider.title + " · " + key.roles.map(roleName).joined(separator: " / ")
+          + " · " + key.fingerprint.suffix(16)
+      ).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+      if tab == .expiry {
+        ExpiryLabel(key: key, now: now)
+      } else {
+        access(key, now: now)
+      }
+    }.padding(.vertical, 6)
   }
 
   @ViewBuilder private func access(_ key: KeyInfo, now: Date) -> some View {
@@ -245,6 +437,7 @@ struct LibraryOverview: View {
         ) {
           store.perform(["policy", "set", group, name, "always"])
         }
+        .controlSize(.small)
       }
     }
     ForEach(sessions, id: \.self) { entry in
@@ -268,6 +461,38 @@ struct LibraryOverview: View {
           store.perform([key.provider.rawValue, "lock"])
         }
       }
+      .controlSize(.small)
+    }
+  }
+}
+
+private struct OverviewMetricCard: View {
+  let title: String
+  let value: String
+  let subtitle: String
+  let accent: Color
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(title)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      Text(value)
+        .font(.headline)
+        .foregroundStyle(accent)
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
+      Text(subtitle)
+        .font(.caption2)
+        .foregroundStyle(.tertiary)
+        .lineLimit(1)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 11)
+    .padding(.vertical, 8)
+    .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 9))
+    .overlay {
+      RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.06))
     }
   }
 }

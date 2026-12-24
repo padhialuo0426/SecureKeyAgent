@@ -74,22 +74,26 @@ struct SSHImportView: View {
             "본인만 읽을 수 있는 OpenPGP 개인 키(.asc 또는 .gpg)를 선택하세요. Secure Enclave 암호로 다시 보호되며 원본은 유지됩니다.")
       )
       .fixedSize(horizontal: false, vertical: true)
-      Button(tr("Choose File…", "选择文件…", "選取檔案…", "ファイルを選択…", "파일 선택…"), systemImage: "folder") {
-        let panel = NSOpenPanel()
-        panel.showsHiddenFiles = true
-        panel.canChooseDirectories = false
-        panel.resolvesAliases = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        file = url
-        if kind == .ssh && name.isEmpty { name = Self.suggestedName(for: url) }
-      }
-      if let file {
-        Text(file.path)
-          .font(.callout.monospaced())
-          .foregroundStyle(.secondary)
-          .lineLimit(2)
-          .truncationMode(.middle)
-          .textSelection(.enabled)
+      .frame(maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
+      HStack(spacing: 10) {
+        Button(tr("Choose File…", "选择文件…", "選取檔案…", "ファイルを選択…", "파일 선택…"), systemImage: "folder") {
+          let panel = NSOpenPanel()
+          panel.showsHiddenFiles = true
+          panel.canChooseDirectories = false
+          panel.resolvesAliases = false
+          guard panel.runModal() == .OK, let url = panel.url else { return }
+          file = url
+          if kind == .ssh && name.isEmpty { name = Self.suggestedName(for: url) }
+        }
+        if let file {
+          Text(file.lastPathComponent)
+            .font(.callout.monospaced())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(file.path)
+            .textSelection(.enabled)
+        }
       }
       if kind == .ssh {
         VStack(alignment: .leading, spacing: 6) {
@@ -109,6 +113,7 @@ struct SSHImportView: View {
         text: $passphrase
       )
       .textFieldStyle(.roundedBorder)
+      Spacer(minLength: 0)
       HStack {
         Spacer()
         Button(tr("Cancel", "取消", "取消", "キャンセル", "취소")) { dismiss() }.keyboardShortcut(
@@ -127,7 +132,10 @@ struct SSHImportView: View {
           }
         }.buttonStyle(.borderedProminent).tint(.slateAccent).disabled(!canImport)
       }
-    }.controlSize(.large).padding(24).frame(width: 470)
-      .onDisappear { passphrase = "" }
+    }
+    .controlSize(.large)
+    .padding(24)
+    .frame(width: 470, height: 390)
+    .onDisappear { passphrase = "" }
   }
 }

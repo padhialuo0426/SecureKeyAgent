@@ -2,17 +2,26 @@
 
 [Home](../../README.md) · **English** · [简体中文](../zh-CN/services.md)
 
-Open **Background Services** from the sidebar to manage the built-in SSH and GPG agents. Only turn on what you actually use — macOS launches enabled services automatically when you log in, and they keep running even after you close SecureKeyAgent's window.
+Live **SSH / GPG** service indicators sit at the bottom-left of the sidebar — click them to jump straight into **Settings → Services** (or click the gear button / press `⌘,` to open Settings). Only turn on what you actually use — macOS launches enabled services via the bundled `skamgr` helper at login, and they keep running even after you close SecureKeyAgent's window.
 
 - **SSH** defaults to unified mode (**All SSH & Secure Enclave keys**), serving imported Keychain SSH keys, named SSH/PEM/FIDO keys, and Secure Enclave P-256 signing keys together with automatic hot-reload whenever you add, import, or delete keys. You can still pin SSH to a specific source if needed.
 - **GPG** serves SecureKeyAgent's dedicated OpenPGP keyring. The very first time you turn it on, it may take a moment to initialize the keyring. Confirm that both your primary key and required subkeys are ready before signing or encrypting.
-- **Menu Bar Extra:** An optional macOS menu bar icon (toggleable from the menu) lets you check SSH/GPG status, copy public keys, or lock all temporary approvals in one click.
+- **Menu Bar & Settings:** Toggle the optional macOS menu bar icon or override the interface language in **Settings → General**, and adjust default access policies and L1 timeouts in **Settings → Security**.
 
-## Connect a client & the `ska` CLI
+## Shell integration & the `ska` CLI
 
-To wire up a terminal session without touching your shell config files, click **Copy terminal setup** in **Background Services**, review the snippet, and paste it into the terminal you want to use. It points that session at the bundled `ska` CLI, SSH socket, and GPG home directory.
+In **Settings → Shell**, SecureKeyAgent detects your login shell (`zsh`, `bash`, or `fish`) and can add or cleanly remove a managed block (`# >>> SecureKeyAgent >>>`) exporting `PATH` (bundled `ska` and `gpg`), `SSH_AUTH_SOCK`, and `GNUPGHOME`. For `zsh`, you can also toggle managed `ska` tab-completion in `~/.zshrc`.
+
+- **Dotfiles safety:** If `~/.zshenv` (or another target profile) is a symbolic link (such as chezmoi or GNU stow), SecureKeyAgent refuses to overwrite it and lets you copy the snippet manually.
+- **Conflict detection:** Any manual `SSH_AUTH_SOCK` or `GNUPGHOME` assignment outside the managed block is flagged so you can spot overrides immediately.
 
 When running `ska` from an interactive terminal (including over remote SSH into your MacBook), policy and management changes prompt for your macOS account password directly in the terminal via OpenDirectory rather than showing a GUI dialog that remote SSH sessions cannot see.
+
+### Bundled GnuPG & third-party GPG client coexistence
+
+SecureKeyAgent bundles a signed **GnuPG 2.5.24** binary (`Contents/Helpers/gpg`) and keeps its keyring isolated in `~/.local/share/secure-key-agent/gpg`, leaving your existing `~/.gnupg` untouched.
+
+To prevent unauthorized processes from requesting signatures, the GPG proxy enforces a **code-signature and path trust whitelist**: only the bundled `gpg` and official Homebrew `gpg` binaries are trusted. Third-party GUI suites (such as GPG Suite or GPG Keychain) cannot manage SecureKeyAgent's Secure Enclave–protected keyring directly — if you still need them, keep those keys in your default `~/.gnupg` alongside SecureKeyAgent.
 
 If you prefer configuring a GUI Git client or editor directly, point it to these paths:
 

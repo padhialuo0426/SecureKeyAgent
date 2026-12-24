@@ -205,7 +205,20 @@ public enum Catalog {
 public enum ManagerLanguage: CaseIterable, Sendable {
   case en, simplified, traditional, ja, ko
 
-  public static var current: Self { resolve(Locale.preferredLanguages) }
+  public static let preferenceKey = "appLanguage"
+
+  public static var current: Self {
+    current(
+      override: UserDefaults.standard.string(forKey: preferenceKey),
+      preferred: Locale.preferredLanguages)
+  }
+
+  public static func current(override: String?, preferred: [String]) -> Self {
+    if let override, !override.isEmpty, override != "system" {
+      return resolve([override])
+    }
+    return resolve(preferred)
+  }
 
   public static func resolve(_ choices: [String]) -> Self {
     for code in choices {
@@ -246,7 +259,7 @@ public enum ManagerBuild {
   #endif
   public static let identifier =
     production ? "local.SecureKeyAgent.manager" : "local.SecureKeyAgent.preview"
-  public static let helper = production ? "secure-key-agent-manager" : "ska"
+  public static let helper = production ? "skamgr" : "ska"
   public static let mainDirectory = ".local/share/secure-key-agent"
   public static let previewDirectory = "Library/Application Support/SecureKeyAgent Preview"
 

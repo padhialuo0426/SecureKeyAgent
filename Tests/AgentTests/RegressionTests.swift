@@ -124,7 +124,7 @@ import Testing
 }
 
 @Test func cliAndHelperNamingRegression() {
-  #expect(ManagerBuild.helper == (ManagerBuild.production ? "secure-key-agent-manager" : "ska"))
+  #expect(ManagerBuild.helper == (ManagerBuild.production ? "skamgr" : "ska"))
   #expect(Completion.options(["gpg"]).contains("import"))
   let fullHelp = Help.render()
   #expect(fullHelp.contains("ska <command>"))

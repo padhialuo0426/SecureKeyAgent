@@ -55,13 +55,14 @@ struct KeyConfirmation: View {
         HStack(spacing: 12) {
           Text(tr("Duration", "授权期限", "授權期限", "期間", "기간"))
             .foregroundStyle(.secondary)
-          Picker(tr("Duration", "授权期限", "授權期限", "期間", "기간"), selection: $action.kind) {
-            Text(tr("Temporary", "临时启用", "暫時啟用", "一時的", "임시")).tag(KeyAction.Kind.temporary)
-            Text(tr("Persistent", "永久启用", "永久啟用", "永続", "영구")).tag(KeyAction.Kind.persistent)
-          }
-          .labelsHidden()
-          .pickerStyle(.segmented)
-          .controlSize(.large)
+          LiquidGlassTabs(
+            options: L0DurationOption.allCases,
+            selection: Binding(
+              get: { action.kind == .persistent ? .persistent : .temporary },
+              set: { action.kind = ($0 == .persistent ? .persistent : .temporary) }
+            ),
+            tint: action.severity == .danger ? .red : nil
+          ) { $0.title }
           .onChange(of: action.kind) { input = "" }
         }
       }
@@ -151,6 +152,8 @@ struct KeyConfirmation: View {
         }
       }
 
+      Spacer(minLength: 0)
+
       HStack {
         Spacer()
         Button(tr("Cancel", "取消", "取消", "キャンセル", "취소")) { dismiss() }
@@ -167,7 +170,18 @@ struct KeyConfirmation: View {
       .controlSize(.large)
     }
     .padding(24)
-    .frame(width: 484)
+    .frame(width: 484, height: action.kind == .delete ? nil : 476)
     .animation(.easeInOut(duration: 0.16), value: action.kind)
+  }
+}
+
+private enum L0DurationOption: String, CaseIterable, Identifiable {
+  case temporary, persistent
+  var id: String { rawValue }
+  var title: String {
+    switch self {
+    case .temporary: tr("Temporary", "临时启用", "暫時啟用", "一時的", "임시")
+    case .persistent: tr("Persistent", "永久启用", "永久啟用", "永続", "영구")
+    }
   }
 }

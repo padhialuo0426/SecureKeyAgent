@@ -2,9 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>local.SecureKeyAgent.manager.gpg</string>
-  <key>BundleProgram</key><string>Contents/Helpers/secure-key-agent-manager</string>
+  <key>BundleProgram</key><string>Contents/Helpers/skamgr</string>
   <key>ProgramArguments</key><array>
-    <string>secure-key-agent-manager</string><string>_service</string><string>run</string><string>gpg</string>
+    <string>skamgr</string><string>_service</string><string>run</string><string>gpg</string>
   </array>
   <key>LimitLoadToSessionType</key><string>Aqua</string>
   <key>KeepAlive</key><true/>
