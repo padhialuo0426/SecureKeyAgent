@@ -4,7 +4,9 @@ set -eu
 umask 022
 minimum=26.0
 timestamp=--timestamp=none
-if [ "$1" != - ]; then timestamp=--timestamp; fi
+case "$1" in
+  "Developer ID Application:"*) timestamp=--timestamp ;;
+esac
 case "${2:-}" in
   manager)
     name="SecureKeyAgent"
@@ -56,8 +58,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>KeyManager</string>
 <key>CFBundleName</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$identifier</string>
-<key>CFBundleVersion</key><string>20</string>
-<key>CFBundleShortVersionString</key><string>1.4.3</string>
+<key>CFBundleVersion</key><string>21</string>
+<key>CFBundleShortVersionString</key><string>1.5.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Keys</string>
 <key>CFBundleIconName</key><string>Keys</string>

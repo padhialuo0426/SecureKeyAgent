@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import CryptoKit
 import Darwin
 // Run from the package root with swift Tests/Integration/Services.swift
 import Foundation
@@ -323,9 +324,18 @@ func integration() throws {
   }
   guard let items, items.count == 2, items[1]["parent"] as? String == String(fp),
     let id = items[1]["id"] as? String, subReceipt == Data((id + "\n").utf8),
+    items.allSatisfy({ ($0["keychainSealed"] as? Bool) == true }),
     try run(app, ["pub", id]).starts(
       with: Data("-----BEGIN PGP PUBLIC KEY BLOCK-----".utf8))
   else { throw TestFailure("GPG inventory or public certificate failed") }
+  // v1.5.0 security invariant: zero private `.key` files on disk and no shared GPG.json.
+  let diskKeyFiles =
+    ((try? fm.contentsOfDirectory(atPath: vault.appendingPathComponent("gpg/private-keys-v1.d").path))
+      ?? []).filter { $0.hasSuffix(".key") }
+  guard diskKeyFiles.isEmpty && !fm.fileExists(atPath: vault.appendingPathComponent("GPG.json").path)
+  else {
+    throw TestFailure("GPG private material leaked onto disk: \(diskKeyFiles)")
+  }
   try run(app, ["gpg", "subkey", String(fp), "ky1024_bp512", "0", "sign", "1d"], ok: false)
   try run(app, ["ssh", "new", "../outside", "ed25519", "0"], ok: false)
   try run(app, ["enclave", "new", "unsafe", "unknown"], ok: false)
@@ -518,8 +528,11 @@ func integration() throws {
     rows.compactMap({ $0["fingerprint"] as? String }).sorted() == checked?["privateKeys"]
       as? [String],
     !rows.contains(where: { $0["level"] as? String == "auto" }),
-    try Data(contentsOf: newVault.appendingPathComponent("GPG.json"))
-      != Data(contentsOf: vault.appendingPathComponent("GPG.json")),
+    !fm.fileExists(atPath: newVault.appendingPathComponent("GPG.json").path),
+    ((try? fm.contentsOfDirectory(
+      atPath: newVault.appendingPathComponent("gpg/private-keys-v1.d").path)) ?? []).filter({
+      $0.hasSuffix(".key")
+    }).isEmpty,
     try run(newTool, ["gpg", "--batch", "--no-tty", "--decrypt", "msg.gpg"]) == data
   else { throw TestFailure("Portable restore or decryption mismatch") }
   try run(
@@ -756,7 +769,46 @@ func integration() throws {
   try Data("verify imported gpg signing\n".utf8).write(to: impMsg)
   try run(app, ["gpg", "--batch", "--yes", "--armor", "--detach-sign", "-u", extFPR, impMsg.path])
   try run(app, ["gpg", "--batch", "--verify", impMsg.path + ".asc", impMsg.path])
-  print("PASS · encrypted GPG private key import, permission rejection, and live signing")
+  let postImportDiskKeys =
+    ((try? fm.contentsOfDirectory(atPath: vault.appendingPathComponent("gpg/private-keys-v1.d").path))
+      ?? []).filter { $0.hasSuffix(".key") }
+  guard postImportDiskKeys.isEmpty else {
+    throw TestFailure("Imported GPG private keys leaked to disk: \(postImportDiskKeys)")
+  }
+  print("PASS · encrypted GPG private key import (zero disk keys), permission rejection, and live signing")
+
+  // v1.5.0 Regression: doctor --json security health check
+  let healthData = try run(app, ["doctor", "--json"])
+  let healthJSON = try JSONSerialization.jsonObject(with: healthData) as? [String: Any]
+  guard let healthJSON,
+    (healthJSON["legacyDiskSSHCount"] as? Int) == 0,
+    ((healthJSON["keychainGPGCount"] as? Int) ?? 0) >= 2,
+    ((healthJSON["keychainSSHCount"] as? Int) ?? 0) >= 1
+  else {
+    throw TestFailure("Unexpected doctor --json health report: \(String(decoding: healthData, as: UTF8.self))")
+  }
+  print("PASS · v1.5.0 doctor --json post-quantum Keychain health verification")
+
+  // v1.5.0 Regression: ML-DSA-87 signed policy-v2 tamper & marker-deletion rejection
+  let policyMarker = vault.appendingPathComponent("policy-v2")
+  let policyBlob = vault.appendingPathComponent(".fixture-policy-v2")
+  let origMarker = try Data(contentsOf: policyMarker)
+  let origBlob = try Data(contentsOf: policyBlob)
+  guard String(decoding: origMarker, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).count == 64 else {
+    throw TestFailure("Expected 64-hex policy-v2 public key fingerprint marker")
+  }
+  // Flip a byte in the signed policy payload/signature -> must fail closed
+  var tamperedBlob = origBlob
+  tamperedBlob[tamperedBlob.count / 2] ^= 0x01
+  try tamperedBlob.write(to: policyBlob)
+  try run(app, ["policy", "default"], ok: false)
+  try origBlob.write(to: policyBlob)
+  // Deleting marker while policy exists -> must fail closed
+  try fm.removeItem(at: policyMarker)
+  try run(app, ["policy", "default"], ok: false)
+  try origMarker.write(to: policyMarker)
+  try run(app, ["policy", "default"])
+  print("PASS · v1.5.0 ML-DSA-87 signed policy-v2 integrity and tamper rejection")
 }
 do { try integration() } catch {
   print("FAIL", error)

@@ -3,6 +3,52 @@ import CryptoKit
 import Darwin
 import Foundation
 
+/// Page-aligned, mlock'd secret buffer stored outside Swift's Copy-on-Write heap.
+/// Safe to hold across an active transaction and wipe deterministically via `wipe()` / `deinit`.
+final class LockedBox: @unchecked Sendable {
+  private var address: UnsafeMutableRawPointer?
+  private var mappedSize = 0
+  private var byteCount = 0
+
+  init(copying source: UnsafeRawBufferPointer) throws {
+    try require((1...LockedMemory.maximum).contains(source.count), "Invalid sensitive buffer size")
+    let page = Int(getpagesize())
+    let size = ((source.count + page - 1) / page) * page
+    guard let ptr = mmap(nil, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0),
+      ptr != MAP_FAILED
+    else { throw Failure("Cannot allocate private memory") }
+    guard mlock(ptr, size) == 0 else {
+      munmap(ptr, size)
+      throw Failure("Cannot lock sensitive memory (errno \(errno)); operation stopped")
+    }
+    if let base = source.baseAddress {
+      ptr.copyMemory(from: base, byteCount: source.count)
+    }
+    address = ptr
+    mappedSize = size
+    byteCount = source.count
+  }
+
+  deinit {
+    wipe()
+  }
+
+  func withUnsafeBytes<T>(_ body: (UnsafeRawBufferPointer) throws -> T) throws -> T {
+    guard let address, byteCount > 0 else { throw Failure("Secret buffer already wiped") }
+    return try body(UnsafeRawBufferPointer(start: address, count: byteCount))
+  }
+
+  func wipe() {
+    guard let ptr = address else { return }
+    LockedMemory.wipe(UnsafeMutableRawBufferPointer(start: ptr, count: mappedSize))
+    munlock(ptr, mappedSize)
+    munmap(ptr, mappedSize)
+    address = nil
+    mappedSize = 0
+    byteCount = 0
+  }
+}
+
 /// Private page-aligned mappings avoid locking and unlocking other heap allocations.
 /// Callers must not retain the borrowed pointer beyond the closure.
 enum LockedMemory {

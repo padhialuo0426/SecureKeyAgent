@@ -49,7 +49,7 @@ enum KeyRemoval {
             Set(fm.contentsOfDirectory(atPath: folder.path)) == expected,
             "Unexpected files in key directory")
           for name in expected { try regular(folder.appendingPathComponent(name)) }
-          try fm.removeItem(at: folder)
+          SecureScratch.wipeDirectory(folder)
         }
       case "enclave":
         try check()
@@ -59,19 +59,23 @@ enum KeyRemoval {
       case "gpg":
         let fingerprints = Set(args.dropFirst())
         targets = fingerprints.map { "gpg/" + $0 }
-        let selector = key.fingerprint + (key.parent == nil ? "" : "!")
-        let options = ManagedGPG.supportsIETF ? ["--allow-9980"] : []
-        try GPGAgent.execute(
-          options + ["--batch", "--no-tty", "--yes", "--delete-secret-and-public-key", selector]
-        ) {
+        try lock("gpg-client") {
           try check()
           let records = try GPGKey.list()
-          let grips = Set(records.filter { fingerprints.contains($0.fingerprint) }.flatMap(\.grips))
+          let matched = records.filter { fingerprints.contains($0.fingerprint) }
+          let grips = Set(matched.flatMap(\.grips))
           try require(
             !records.contains {
               !fingerprints.contains($0.fingerprint) && !grips.isDisjoint(with: $0.grips)
             },
             "Another certificate uses this private key. Nothing deleted.")
+          for item in matched {
+            try GPGKeychain.remove(grips: item.grips)
+          }
+          let selector = key.fingerprint + (key.parent == nil ? "" : "!")
+          let options = ManagedGPG.supportsIETF ? ["--allow-9980"] : []
+          _ = try ManagedGPG.publicData(
+            options + ["--yes", "--delete-key", selector], home: gpgHome)
         }
       default: throw Failure("Unsupported identity")
       }

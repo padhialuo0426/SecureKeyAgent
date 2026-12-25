@@ -20,7 +20,10 @@ trap 'rm -rf "$work"' EXIT
 image="$work/SecureKeyAgent.dmg"
 .build/dmg-tools/bin/dmgbuild -s Scripts/Release/dmg-settings.py SecureKeyAgent "$image"
 if [ "$1" != "-" ]; then
-  codesign --timestamp --sign "$1" "$image"
+  case "$1" in
+    "Developer ID Application:"*) codesign --timestamp --sign "$1" "$image" ;;
+    *) codesign --timestamp=none --sign "$1" "$image" ;;
+  esac
   codesign --verify --strict "$image"
 fi
 hdiutil verify "$image"

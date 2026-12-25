@@ -4,6 +4,7 @@ import CoreServices
 import Darwin
 import Foundation
 import KeyModel
+import Security
 
 enum UpdateInstaller {
   static var installed: Bool {
@@ -51,6 +52,16 @@ enum UpdateInstaller {
     guard running.processIdentifier != getpid(),
       running.bundleIdentifier == ManagerBuild.identifier,
       running.bundleURL?.standardizedFileURL.path == url.standardizedFileURL.path
+    else { throw UpdateError.launch }
+    var guest: SecCode?
+    let attrs: [String: Any] = [
+      kSecGuestAttributePid as String: NSNumber(value: running.processIdentifier)
+    ]
+    guard
+      SecCodeCopyGuestWithAttributes(nil, attrs as CFDictionary, SecCSFlags(rawValue: 0), &guest)
+        == errSecSuccess,
+      let guest,
+      SecCodeCheckValidity(guest, SecCSFlags(rawValue: 0), nil) == errSecSuccess
     else { throw UpdateError.launch }
     // Launch Services can hand back a process before it has initialized. Catch
     // early exits, but never swap a slow, still-running app out from under it.

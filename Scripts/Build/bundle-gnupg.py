@@ -22,6 +22,21 @@ def links(path):
     return [line.strip().split(" (compatibility version")[0] for line in lines[1:]]
 
 
+def rpaths(path):
+    out = subprocess.check_output(["/usr/bin/otool", "-l", path], text=True)
+    found = []
+    in_rpath = False
+    for line in out.splitlines():
+        s = line.strip()
+        if s == "cmd LC_RPATH":
+            in_rpath = True
+        elif s.startswith("cmd "):
+            in_rpath = False
+        elif in_rpath and s.startswith("path "):
+            found.append(s[5:].split(" (offset")[0])
+    return found
+
+
 def copy_image(src, dst):
     src = src.resolve(strict=True)
     formula, version, *_ = src.relative_to(cellar).parts
@@ -37,6 +52,8 @@ def copy_image(src, dst):
     edits = []
     if dst.parent == frameworks:
         edits += ["-id", "@loader_path/" + dst.name]
+    for rp in rpaths(dst):
+        edits += ["-delete_rpath", rp]
     for dep in links(src):
         if dep.startswith(("/usr/lib/", "/System/Library/")):
             continue
@@ -48,13 +65,21 @@ def copy_image(src, dst):
         copy_image(dep_path, frameworks / dep_path.name)
         base = "@loader_path/" if dst.parent == frameworks else "@loader_path/../Frameworks/"
         edits += ["-change", dep, base + dep_path.name]
-    subprocess.run(["/usr/bin/install_name_tool", *edits, dst], check=True)
+    if edits:
+        subprocess.run(["/usr/bin/install_name_tool", *edits, dst], check=True)
     if any(not dep.startswith(("/usr/lib/", "/System/Library/", "@loader_path/"))
            for dep in links(dst)):
         raise ValueError(f"Unresolved dependency of {dst}")
+    if rpaths(dst):
+        raise ValueError(f"Residual LC_RPATH in {dst}")
     # Ad hoc GnuPG uses its upstream signing mode. Hardened dylib validation
     # requires the executables and libraries to share a real signing team.
-    flags = ["--timestamp=none"] if identity == "-" else ["--options", "runtime", "--timestamp"]
+    if identity == "-":
+        flags = ["--timestamp=none"]
+    elif identity.startswith("Developer ID Application:"):
+        flags = ["--options", "runtime", "--timestamp"]
+    else:
+        flags = ["--options", "runtime", "--timestamp=none"]
     subprocess.run(["/usr/bin/codesign", "--force", "--sign", identity,
                     *flags, dst], check=True)
 

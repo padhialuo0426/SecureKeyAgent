@@ -24,7 +24,6 @@ enum GPGAgent {
       }
       try regular(config)
       try require(PolicyFile.read(config).0 == settings, "Unexpected gpg-agent configuration")
-      try Passphrase.gpg.initialize()
     }
   }
   static func execute(_ args: [String], check: () throws -> Void = {}) throws {
@@ -38,7 +37,6 @@ enum GPGAgent {
   }
   static func withBroker(check: () throws -> Void = {}, _ body: () throws -> Void) throws {
     try secureDirectory(vault)
-    try regular(Passphrase.gpg.file)
     try initialize()
     try lock("gpg-client") {
       try check()

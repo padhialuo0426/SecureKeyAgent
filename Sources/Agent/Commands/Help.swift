@@ -137,6 +137,7 @@ enum Help {
         "  skamgr ssh new <name> <algorithm> [bits]",
         "  skamgr ssh export <name> --output <new-file>",
         "  skamgr ssh rm <name> <SHA256:fingerprint>",
+        "  skamgr ssh migrate [name | --all]",
         "  skamgr ssh serve",
       ].joined(separator: "\n")
     case "gpg":
@@ -166,7 +167,7 @@ enum Help {
         "skamgr doctor — " + t("Diagnose installation, hardware protection, and vault", "检查安装完整性、硬件保护与密钥库", "檢查安裝完整性、硬體保護與金鑰庫", "インストール・ハードウェア・保管庫を診断", "설치·하드웨어·보관함 진단"),
         "",
         t("USAGE", "用法", "用法", "使い方", "사용법"),
-        "  skamgr doctor [--probe | --check | --vault-path | --security-only]",
+        "  skamgr doctor [--json | --probe | --check | --vault-path | --security-only]",
       ].joined(separator: "\n")
     case "completion":
       return [

@@ -34,12 +34,22 @@ enum Automation {
     Data("SecureKeyAgent/auto/ssh/v1".utf8) + r.identity.binding
       + Data(SHA256.hash(data: r.ciphertext))
   }
+  static func binding(_ r: GPGRecord) -> Data {
+    Data("SecureKeyAgent/auto/gpg/v1".utf8) + r.binding + Data(SHA256.hash(data: r.ciphertext))
+  }
   // Only the signing capability is added. Export still uses the owner-protected record.
   static func persistent(_ record: SSHRecord, desktop: DesktopGrant? = nil) throws -> Envelope {
     let id = record.identity
     try PolicyConsent.warning(id.name + " " + id.fingerprint, persistent: true, desktop: desktop)
-    let secret = try record.wrapped.unlock(
+    let secret = try record.wrapped.unlockFile(
       reason: prompt(id.name + " " + id.fingerprint, persistent: true), binding: id.binding)
+    return try wrap(secret, binding: binding(record))
+  }
+  static func persistent(_ record: GPGRecord, desktop: DesktopGrant? = nil) throws -> Envelope {
+    let label = "GPG " + record.fingerprint
+    try PolicyConsent.warning(label, persistent: true, desktop: desktop)
+    let secret = try record.wrapped.unlockFile(
+      reason: prompt(label, persistent: true), binding: record.binding)
     return try wrap(secret, binding: binding(record))
   }
   static func wrap(_ secret: SymmetricKey, binding: Data) throws -> Envelope {
@@ -55,6 +65,9 @@ enum Automation {
     return envelope
   }
   static func restore(_ env: Envelope, _ record: SSHRecord) throws -> SymmetricKey {
+    try restore(env, binding: binding(record))
+  }
+  static func restore(_ env: Envelope, _ record: GPGRecord) throws -> SymmetricKey {
     try restore(env, binding: binding(record))
   }
   static func restore(_ env: Envelope, binding: Data) throws -> SymmetricKey {
@@ -299,10 +312,11 @@ final class TemporaryGrants: @unchecked Sendable {
     try rules.requireUsable(item.target, grips: item.grips)
     let key = item.grips.joined(separator: "+")
     let label = "GPG " + item.fingerprint
-    try regular(Passphrase.gpg.file)
-    let envelope = try JSONDecoder().decode(
-      Envelope.self, from: Data(contentsOf: Passphrase.gpg.file))
-    let binding = Passphrase.gpg.binding
+    guard let sealed = GPGKeychain.find(grips: item.grips) else {
+      throw Failure("GPG private key not found in Apple Keychain")
+    }
+    let envelope = sealed.wrapped
+    let binding = sealed.binding
     _ = try envelope.unlockFile(
       reason: Automation.prompt(label, persistent: false), binding: binding, approval: grant)
     grant.context.interactionNotAllowed = true

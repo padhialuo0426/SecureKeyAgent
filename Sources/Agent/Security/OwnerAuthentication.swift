@@ -54,10 +54,8 @@ enum OwnerAuthentication {
       let id = try SSHKeychain.read(name)
       out("SSH \(name): \(id.wrapped.description)")
     }
-    if fm.fileExists(atPath: Passphrase.gpg.file.path) {
-      try regular(Passphrase.gpg.file)
-      let box = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: Passphrase.gpg.file))
-      out("Local GPG: \(box.description)")
+    for record in try GPGKeychain.allRecords() {
+      out("GPG \(record.fingerprint.suffix(16)): \(record.wrapped.description)")
     }
   }
 }

@@ -99,6 +99,15 @@ enum NamedSSH {
         "unlock the SSH key", "解锁 SSH 密钥", "解鎖 SSH 金鑰", "SSH 鍵を解除", "SSH 키 잠금 해제")
     var prompt = reason + " · " + name
     if path == "/usr/bin/ssh-keygen",
+      ProcessInfo.processInfo.environment["SKA_MIGRATE"] == "1"
+    {
+      let id = try read(name)
+      try rules.permit(id.namedTarget)
+      let migrateReason = PromptLanguage.current.text(
+        "migrate SSH key to Apple Keychain", "迁移 SSH 密钥到 Apple 钥匙串", "遷移 SSH 金鑰至 Apple 鑰匙圈",
+        "SSH 鍵を Apple キーチェーンへ移行", "SSH 키를 Apple 키체인으로 마이그레이션")
+      prompt = migrateReason + " · " + name + " · " + id.fingerprint
+    } else if path == "/usr/bin/ssh-keygen",
       let destination = ProcessInfo.processInfo.environment["SKA_EXPORT_DESTINATION"]
     {
       try require(

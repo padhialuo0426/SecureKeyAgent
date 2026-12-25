@@ -211,69 +211,63 @@ enum SSHImport {
           }
         }
       } else {
-        let scratch = vault.appendingPathComponent(".gen-" + UUID().uuidString, isDirectory: true)
-        try require(mkdir(scratch.path, 0o700) == 0, "Cannot prepare key generation workspace")
-        let keyFile = scratch.appendingPathComponent("identity")
-        let pubFile = scratch.appendingPathComponent("identity.pub")
-        defer {
-          PEMKey.wipeFile(keyFile)
-          PEMKey.wipeFile(pubFile)
-          try? fm.removeItem(at: scratch)
-        }
-        record = try LockedMemory.withBytes(count: 64) { passHex in
-          try LockedMemory.withBytes(count: 32) { rawRand in
-            let rc = SecRandomCopyBytes(kSecRandomDefault, 32, rawRand.baseAddress!)
-            try require(rc == errSecSuccess, "Cannot generate ephemeral passphrase")
-            let hex = Array("0123456789abcdef".utf8)
-            for i in 0..<32 {
-              passHex[2 * i] = hex[Int(rawRand[i] >> 4)]
-              passHex[2 * i + 1] = hex[Int(rawRand[i] & 15)]
-            }
-          }
-          let passphrase = UnsafeRawBufferPointer(passHex)
-          var env = childEnv
-          env["SKA_IMPORT_PASSPHRASE"] = "1"
-          env["SSH_ASKPASS"] = try helper("named-askpass").path
-          env["SSH_ASKPASS_REQUIRE"] = "force"
-          let nullFD = open("/dev/null", O_RDONLY | O_CLOEXEC)
-          try require(nullFD >= 0, "Cannot open /dev/null")
-          defer { close(nullFD) }
-          let args =
-            ["-q", "-t", kind] + (bits == 0 ? [] : ["-b", String(bits)])
-            + ["-C", name, "-f", keyFile.path]
-          let child = try ForegroundChild("/usr/bin/ssh-keygen", args, env: env, input: nullFD)
-          let callbackPath = GPGPinentry.path(child.pid)
-          let callback = try PrivateAgent.listener(callbackPath)
-          defer { unlink(callbackPath) }
-          // ssh-keygen invokes SSH_ASKPASS twice when creating an encrypted key (enter + confirm).
-          for passAttempt in 0..<2 {
-            let waitSeconds = passAttempt == 0 ? 180 : 15
-            try BoundedIO.wait(
-              callback.fd, event: Int16(POLLIN), until: .now.advanced(by: .seconds(waitSeconds)))
-            try GPGPinentry.respond(
-              listener: callback, child: child.pid,
-              verifyChild: {
-                try require(
-                  (try? processPath(child.pid)) == "/usr/bin/ssh-keygen", "Key generator changed")
-              }
-            ) { fd, validate in
-              try validate()
-              try BoundedIO.send(passphrase, to: fd, until: .now.advanced(by: .seconds(3)))
-              let nl: [UInt8] = [10]
-              try nl.withUnsafeBytes {
-                try BoundedIO.send($0, to: fd, until: .now.advanced(by: .seconds(3)))
+        record = try SecureScratch.withDirectory(prefix: "gen") { scratch in
+          let keyFile = scratch.appendingPathComponent("identity")
+          return try LockedMemory.withBytes(count: 64) { passHex in
+            try LockedMemory.withBytes(count: 32) { rawRand in
+              let rc = SecRandomCopyBytes(kSecRandomDefault, 32, rawRand.baseAddress!)
+              try require(rc == errSecSuccess, "Cannot generate ephemeral passphrase")
+              let hex = Array("0123456789abcdef".utf8)
+              for i in 0..<32 {
+                passHex[2 * i] = hex[Int(rawRand[i] >> 4)]
+                passHex[2 * i + 1] = hex[Int(rawRand[i] & 15)]
               }
             }
-          }
-          try child.wait(30)
-          try SSHAgent.encrypted(keyFile)
-          return try withFile(keyFile, requireOpenSSH: true) { encryptedBytes in
-            var plain = try PEMKey.convertWithKeygen(
-              UnsafeRawBufferPointer(encryptedBytes), to: "openssh", passphrase: passphrase)
-            defer { plain.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
-            return try LockedMemory.withBytes(count: plain.count) { buf in
-              plain.copyBytes(to: buf)
-              return try sealMaterial(buf)
+            let passphrase = UnsafeRawBufferPointer(passHex)
+            var env = childEnv
+            env["SKA_IMPORT_PASSPHRASE"] = "1"
+            env["SSH_ASKPASS"] = try helper("named-askpass").path
+            env["SSH_ASKPASS_REQUIRE"] = "force"
+            let nullFD = open("/dev/null", O_RDONLY | O_CLOEXEC)
+            try require(nullFD >= 0, "Cannot open /dev/null")
+            defer { close(nullFD) }
+            let args =
+              ["-q", "-t", kind] + (bits == 0 ? [] : ["-b", String(bits)])
+              + ["-C", name, "-f", keyFile.path]
+            let child = try ForegroundChild("/usr/bin/ssh-keygen", args, env: env, input: nullFD)
+            let callbackPath = GPGPinentry.path(child.pid)
+            let callback = try PrivateAgent.listener(callbackPath)
+            defer { unlink(callbackPath) }
+            // ssh-keygen invokes SSH_ASKPASS twice when creating an encrypted key (enter + confirm).
+            for passAttempt in 0..<2 {
+              let waitSeconds = passAttempt == 0 ? 180 : 15
+              try BoundedIO.wait(
+                callback.fd, event: Int16(POLLIN), until: .now.advanced(by: .seconds(waitSeconds)))
+              try GPGPinentry.respond(
+                listener: callback, child: child.pid,
+                verifyChild: {
+                  try require(
+                    (try? processPath(child.pid)) == "/usr/bin/ssh-keygen", "Key generator changed")
+                }
+              ) { fd, validate in
+                try validate()
+                try BoundedIO.send(passphrase, to: fd, until: .now.advanced(by: .seconds(3)))
+                let nl: [UInt8] = [10]
+                try nl.withUnsafeBytes {
+                  try BoundedIO.send($0, to: fd, until: .now.advanced(by: .seconds(3)))
+                }
+              }
+            }
+            try child.wait(30)
+            try SSHAgent.encrypted(keyFile)
+            return try withFile(keyFile, requireOpenSSH: true) { encryptedBytes in
+              var plain = try PEMKey.convertWithKeygen(
+                UnsafeRawBufferPointer(encryptedBytes), to: "openssh", passphrase: passphrase)
+              defer { plain.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
+              return try LockedMemory.withBytes(count: plain.count) { buf in
+                plain.copyBytes(to: buf)
+                return try sealMaterial(buf)
+              }
             }
           }
         }
@@ -358,6 +352,10 @@ enum SSHImport {
       try secureDirectory(vault)
       try lock("ssh-mutate", wait: 2.0) { try SSHKeychain.remove(args[1], confirm: args[2]) }
       VaultNotifier.post()
+    case "migrate" where args.count == 1 || (args.count == 2 && args[1] == "--all"):
+      _ = try KeyMigration.migrateNamedSSH(nil)
+    case "migrate" where args.count == 2:
+      _ = try KeyMigration.migrateNamedSSH(args[1])
     case "serve" where args.count == 1:
       try UnifiedSSHAgent.serve()
     case "_sign" where args.count == 2 || args.count == 4:

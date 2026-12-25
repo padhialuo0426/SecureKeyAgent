@@ -93,10 +93,16 @@ import Testing
   let g = String(repeating: "C", count: 40)
   var request = GPGRequest()
   _ = try request.reply(Data("OK".utf8))
-  try request.command(Data(("EXPORT_KEY " + g).utf8))
+  #expect(throws: Failure.self) { try request.command(Data(("EXPORT_KEY " + g).utf8)) }
+
+  var sign = GPGRequest()
+  _ = try sign.reply(Data("OK".utf8))
+  try sign.command(Data(("SIGKEY " + g).utf8))
+  _ = try sign.reply(Data("OK".utf8))
+  try sign.command(Data("PKSIGN".utf8))
   var policy = AccessPolicy()
   policy.rules["gpg/subkey"] = KeyRule(level: .deny, label: "test", grips: [g])
-  #expect(throws: Failure.self) { try request.level(policy) }
+  #expect(throws: Failure.self) { try sign.level(policy) }
 }
 
 @Test func completionScriptsHaveNoStateChangingCommands() throws {

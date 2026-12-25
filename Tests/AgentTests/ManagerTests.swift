@@ -76,15 +76,16 @@ import Testing
 
 @Test func localArchivesContainKeysButNotGrantsOrRuntimeFiles() {
   for name in [
-    "GPG.json", "gpg/pubring.kbx",
-    "gpg/private-keys-v1.d/" + String(repeating: "A", count: 40) + ".key",
+    "gpg/pubring.kbx",
     "ssh-public/id_ecdsa.pub", "enclave/test.json", "named-ssh/demo/envelope",
     "named-ssh/demo/identity.pub",
   ] {
     #expect(LibraryArchive.accepted(name))
   }
   for name in [
-    "policy-v1", "ssh-timeout.json", "gpg-timeout.json", "manager-ssh-source", "pinentry",
+    "GPG.json",
+    "gpg/private-keys-v1.d/" + String(repeating: "A", count: 40) + ".key",
+    "policy-v1", "policy-v2", "ssh-timeout.json", "gpg-timeout.json", "manager-ssh-source", "pinentry",
     "identity", "identity.pub", "SSH.json", "signing.se", "signing.pub",
     "jobs/test/envelope", "gpg/gpg-agent.conf", "gpg/S.gpg-agent", "gpg/random_seed",
     "named-ssh/../identity", "/identity", "gpg/private-keys-v1.d/bad.key",

@@ -192,6 +192,10 @@ enum CLI {
   }
 
   static func doctor(_ args: [String]) throws {
+    if args == ["--json"] {
+      try KeyManagerCLI.printJSON(try ProcessSecurity.collectHealth())
+      return
+    }
     if args == ["--vault-path"] {
       out(vault.path)
       return
@@ -211,7 +215,7 @@ enum CLI {
     guard args.isEmpty else {
       throw UsageError(
         "Unknown option '\(args[0])'",
-        hint: "Usage: skamgr doctor [--probe|--check|--vault-path|--security-only]",
+        hint: "Usage: skamgr doctor [--json|--probe|--check|--vault-path|--security-only]",
         topic: "doctor")
     }
     let c = TerminalStyle.stdoutColor
@@ -219,6 +223,22 @@ enum CLI {
     out("Vault: " + vault.path)
     out("")
     try ProcessSecurity.report()
+    let health = try ProcessSecurity.collectHealth()
+    out("")
+    if let sip = health.sipEnabled {
+      out("SIP: " + (sip ? "enabled" : "disabled"))
+    }
+    if let fv = health.fileVaultEnabled {
+      out("FileVault: " + (fv ? "enabled" : "disabled"))
+    }
+    out(
+      "Post-quantum Keychain storage: SSH \(health.keychainSSHCount) sealed"
+        + (health.legacyDiskSSHCount > 0 ? " (\(health.legacyDiskSSHCount) legacy disk)" : "")
+        + " · GPG \(health.keychainGPGCount) sealed"
+        + " · Enclave \(health.enclaveCount)")
+    if health.legacyDiskSSHCount > 0 {
+      out("Tip: run 'skamgr ssh migrate --all' to move legacy named SSH keys into Apple Keychain.")
+    }
     out("")
     try OwnerAuthentication.status()
   }

@@ -17,16 +17,16 @@ enum LibraryArchive {
     let records: [SSHRecord]
     let files: [String: Data]
     let fingerprints: [String]
+    var gpgRecords: [GPGRecord]? = nil
   }
 
   static func accepted(_ path: String) -> Bool {
     if [
-      "GPG.json", "git-allowed-signers", "gpg/pubring.kbx", "gpg/trustdb.gpg", "gpg/tofu.db",
+      "git-allowed-signers", "gpg/pubring.kbx", "gpg/trustdb.gpg", "gpg/tofu.db",
     ].contains(path) {
       return true
     }
-    return path.wholeMatch(of: /gpg\/private-keys-v1\.d\/[A-Fa-f0-9]{40}\.key/) != nil
-      || path.wholeMatch(of: /gpg\/openpgp-revocs\.d\/[A-Fa-f0-9]{40,64}\.rev/) != nil
+    return path.wholeMatch(of: /gpg\/openpgp-revocs\.d\/[A-Fa-f0-9]{40,64}\.rev/) != nil
       || path.wholeMatch(of: /ssh-public\/[a-z0-9_][a-z0-9_-]{0,47}\.pub/) != nil
       || path.wholeMatch(of: /enclave\/[a-z0-9_][a-z0-9_-]{0,47}\.json/) != nil
       || path.wholeMatch(
@@ -63,9 +63,10 @@ enum LibraryArchive {
     let named = Set(selected.filter { $0.protection == "named" }.map(\.name))
     let imported = Set(records.map { "ssh-public/" + $0.identity.name + ".pub" })
     let hasGPG = selected.contains { $0.provider == .gpg }
-    let allowedSecrets =
-      portable && hasGPG
-      ? Set(try GPGKey.list().flatMap(\.grips).map { "gpg/private-keys-v1.d/" + $0 + ".key" }) : []
+    let selectedGPGFprs = Set(selected.filter { $0.provider == .gpg }.map(\.fingerprint))
+    let gpgRecords = try GPGKeychain.allRecords().filter {
+      !portable || selectedGPGFprs.contains($0.fingerprint)
+    }
     let allowedRevocations = Set(
       selected.filter { $0.provider == .gpg && $0.parent == nil }.map {
         "gpg/openpgp-revocs.d/" + $0.fingerprint + ".rev"
@@ -77,10 +78,9 @@ enum LibraryArchive {
         return named.contains(String(path.split(separator: "/")[1]))
       }
       if path.hasPrefix("ssh-public/") { return imported.contains(path) }
-      if path.hasPrefix("gpg/private-keys-v1.d/") { return allowedSecrets.contains(path) }
       if path.hasPrefix("gpg/openpgp-revocs.d/") { return allowedRevocations.contains(path) }
       return hasGPG
-        && (path == "GPG.json" || path == "gpg"
+        && (path == "gpg"
           || (path.hasPrefix("gpg/") && !["gpg/trustdb.gpg", "gpg/tofu.db"].contains(path)))
     }
     var files = [String: Data]()
@@ -92,8 +92,7 @@ enum LibraryArchive {
         guard included(relative) else { continue }
         let url = directory.appendingPathComponent(leaf)
         if [
-          "named-ssh", "ssh-public", "enclave", "gpg", "gpg/private-keys-v1.d",
-          "gpg/openpgp-revocs.d",
+          "named-ssh", "ssh-public", "enclave", "gpg", "gpg/openpgp-revocs.d",
         ].contains(relative)
           || relative.wholeMatch(of: /named-ssh\/[a-z0-9_][a-z0-9_-]{0,47}/) != nil
         {
@@ -103,7 +102,7 @@ enum LibraryArchive {
           size += bytes.count
           try require(size < maxSize / 2, "Library too large")
           files[relative] = bytes
-        } else if ["gpg/private-keys-v1.d/", "gpg/openpgp-revocs.d/", "enclave/", "named-ssh/"]
+        } else if ["gpg/openpgp-revocs.d/", "enclave/", "named-ssh/"]
           .contains(prefix)
           || relative.hasPrefix("gpg/tofu.db-")
         {
@@ -112,12 +111,12 @@ enum LibraryArchive {
       }
     }
     try collect(vault, "")
-    if files.keys.contains(where: { $0.hasPrefix("gpg/private-keys-v1.d/") }) {
-      try require(
-        files["GPG.json"] != nil && files["gpg/pubring.kbx"] != nil, "Incomplete GPG library")
+    if !gpgRecords.isEmpty {
+      try require(files["gpg/pubring.kbx"] != nil, "Incomplete GPG library")
     }
     return Contents(
-      records: records, files: files, fingerprints: selected.map(\.fingerprint).sorted())
+      records: records, files: files, fingerprints: selected.map(\.fingerprint).sorted(),
+      gpgRecords: gpgRecords.isEmpty ? nil : gpgRecords)
   }
 
   // Build a public-only keybox containing one certificate, including the
@@ -148,6 +147,7 @@ enum LibraryArchive {
     else { throw Failure("Key changed or disabled") }
     var files = [String: Data]()
     var records = [SSHRecord]()
+    var gpgRecords = [GPGRecord]()
     var fingerprints = [item.fingerprint]
     var paths = [String]()
     switch item.protection {
@@ -162,7 +162,10 @@ enum LibraryArchive {
       guard let publicBox else { throw Failure("Missing public certificate") }
       let primary = item.parent ?? item.fingerprint
       let entry = try GPGKey.resolve(item.fingerprint)
-      paths = ["GPG.json"] + entry.grips.map { "gpg/private-keys-v1.d/" + $0 + ".key" }
+      guard let sealed = GPGKeychain.find(grips: entry.grips) else {
+        throw Failure("GPG private key not found in Apple Keychain")
+      }
+      gpgRecords = [sealed]
       files["gpg/pubring.kbx"] = publicBox
       fingerprints = keys.filter {
         $0.provider == .gpg && ($0.fingerprint == primary || $0.parent == primary)
@@ -173,16 +176,22 @@ enum LibraryArchive {
       try require(accepted(path), "Invalid library entry")
       files[path] = try read(vault.appendingPathComponent(path))
     }
-    return Contents(records: records, files: files, fingerprints: fingerprints)
+    return Contents(
+      records: records, files: files, fingerprints: fingerprints,
+      gpgRecords: gpgRecords.isEmpty ? nil : gpgRecords)
   }
   static func restoreContents(_ contents: Contents) throws {
     try require(
       contents.files.keys.allSatisfy(accepted) && !contents.fingerprints.isEmpty,
       "Invalid library contents")
     try secureDirectory(vault)
-    try lock("ssh") {
-      try lock("gpg-client") {
-        try lock("access-policy") { try install(contents) }
+    try lock("ssh-daemon") {
+      try lock("ssh-mutate") {
+        try lock("gpg-listener") {
+          try lock("gpg-client") {
+            try lock("access-policy") { try install(contents) }
+          }
+        }
       }
     }
   }
@@ -190,13 +199,18 @@ enum LibraryArchive {
   private static func install(_ contents: Contents) throws {
     var present = try fm.contentsOfDirectory(atPath: vault.path)
     #if INTEGRATION_FIXTURE
-      present.removeAll { $0 == "fixture-approved" || $0 == ".fixture-keychain" }
+      present.removeAll {
+        $0 == "fixture-approved" || $0 == ".fixture-keychain" || $0 == ".fixture-gpg-keychain"
+          || $0 == ".fixture-policy-v2" || $0 == ".fixture-policy-signer"
+      }
     #endif
     try require(
       present.allSatisfy { $0.hasSuffix(".lock") || $0 == ".DS_Store" || $0 == "activity" }
-        && (try SSHKeychain.names()).isEmpty && (try PolicyStore.load()) == PolicyStore.initial(),
+        && (try SSHKeychain.names()).isEmpty && (try GPGKeychain.accounts()).isEmpty
+        && (try PolicyStore.load()) == PolicyStore.initial(),
       "Restore requires an empty library and stopped services")
     var added = [SSHRecord]()
+    var addedGPG = [GPGRecord]()
     var created = [URL]()
     do {
       for path in contents.files.keys.sorted() {
@@ -219,6 +233,11 @@ enum LibraryArchive {
         try SSHKeychain.insert(record)
         added.append(record)
       }
+      for record in contents.gpgRecords ?? [] {
+        try record.validate()
+        try GPGKeychain.insert(record)
+        addedGPG.append(record)
+      }
       let restored = try capture()
       var restoredFiles = restored.files
       // GnuPG creates a new trust database when listing a selective archive.
@@ -228,12 +247,19 @@ enum LibraryArchive {
         created.append(gpgHome.appendingPathComponent("trustdb.gpg"))
       }
       try require(
-        restored.records == contents.records && restored.fingerprints == contents.fingerprints
+        restored.records == contents.records
+          && (restored.gpgRecords ?? []) == (contents.gpgRecords ?? [])
+          && restored.fingerprints == contents.fingerprints
           && restoredFiles == contents.files, "Restored identities do not match the backup")
     } catch {
       for record in added where (try? SSHKeychain.read(record.identity.name)) == record {
-        SecItemDelete(SSHKeychain.query(record.identity.name) as CFDictionary)
+        #if INTEGRATION_FIXTURE
+          try? SSHKeychain.remove(record.identity.name, confirm: record.identity.fingerprint)
+        #else
+          SecItemDelete(SSHKeychain.query(record.identity.name) as CFDictionary)
+        #endif
       }
+      for record in addedGPG { GPGKeychain.deleteRaw(account: record.account) }
       for url in created.reversed() {
         if url.hasDirectoryPath { rmdir(url.path) } else { unlink(url.path) }
       }

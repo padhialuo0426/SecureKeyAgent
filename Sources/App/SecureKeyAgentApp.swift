@@ -443,6 +443,30 @@ struct Inspector: View {
         }
         if key.provider == .ssh {
           Text(sshSource(key.protection)).foregroundStyle(.secondary)
+          if key.keychainSealed == false {
+            Button(
+              tr(
+                "Migrate to Keychain (ML-KEM-1024 + AES-256-GCM)",
+                "无损迁移至钥匙串（ML-KEM-1024 + AES-256-GCM）",
+                "無損遷移至鑰匙圈（ML-KEM-1024 + AES-256-GCM）",
+                "キーチェーンへ移行（ML-KEM-1024 + AES-256-GCM）",
+                "키체인으로 마이그레이션 (ML-KEM-1024 + AES-256-GCM)"),
+              systemImage: "lock.shield"
+            ) {
+              store.perform(["ssh", "migrate", key.name])
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+          }
+        } else if key.provider == .gpg, key.keychainSealed == true {
+          Text(
+            tr(
+              "Keychain · ML-KEM-1024 + AES-256-GCM", "钥匙串 · ML-KEM-1024 + AES-256-GCM",
+              "鑰匙圈 · ML-KEM-1024 + AES-256-GCM", "キーチェーン · ML-KEM-1024 + AES-256-GCM",
+              "키체인 · ML-KEM-1024 + AES-256-GCM")
+          )
+          .font(.callout)
+          .foregroundStyle(.secondary)
         }
         PolicyControl(key: key, store: store)
         if key.canRotate {

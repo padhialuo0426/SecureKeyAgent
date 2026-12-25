@@ -44,6 +44,11 @@ enum KeyManagerCLI {
           kind + ":" + id.name, .ssh, id.name, names[id.algorithm] ?? id.algorithm, id.fingerprint,
           ["sign", "auth"], kind, level.rawValue, policyGroup: kind, policyName: id.name))
       keys[keys.count - 1].activityTag = ActivityLog.tag(id.fingerprint)
+      if kind == "ssh" {
+        keys[keys.count - 1].keychainSealed = true
+      } else if kind == "named" && !id.algorithm.hasPrefix("sk-") {
+        keys[keys.count - 1].keychainSealed = false
+      }
     }
     do {
       for name in try SSHKeychain.names() {

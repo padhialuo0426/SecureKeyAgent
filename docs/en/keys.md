@@ -7,7 +7,7 @@ Use the sidebar to filter by key type, or use the toolbar search field to find a
 | Key type | Typical use | How it's stored |
 | --- | --- | --- |
 | **OpenSSH** | Server login and Git commit signing | Software private keys are sealed in Apple Keychain with Secure Enclave **ML-KEM-1024 + AES-256-GCM**. FIDO keys require a compatible external security key and provider. |
-| **GnuPG** | OpenPGP certification, signing, authentication, and encryption | Software keys in a dedicated keyring whose unlock secret is bound to this Mac. |
+| **GnuPG** | OpenPGP certification, signing, authentication, and encryption | Each primary key and subkey is sealed individually in Apple Keychain with Secure Enclave **ML-KEM-1024 + AES-256-GCM**; only public certificates and revocation certificates stay on disk. |
 | **Secure Enclave** | Hardware SSH auth (P-256), file signing, key agreement, and encapsulation | Only a device-bound handle and public key live on disk; the private key never leaves hardware. |
 
 ## Adding an OpenPGP encryption subkey

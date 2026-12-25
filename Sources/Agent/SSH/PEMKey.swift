@@ -258,58 +258,53 @@ enum PEMKey {
   static func convertWithKeygen(
     _ material: UnsafeRawBufferPointer, to format: String, passphrase: UnsafeRawBufferPointer? = nil
   ) throws -> Data {
-    try secureDirectory(vault)
-    let scratch = vault.appendingPathComponent(".pem-" + UUID().uuidString, isDirectory: true)
-    try require(mkdir(scratch.path, 0o700) == 0, "Cannot prepare key conversion workspace")
-    let file = scratch.appendingPathComponent("key")
-    defer {
-      wipeFile(file)
-      try? fm.removeItem(at: scratch)
-    }
-    try writePrivateFile(material, to: file)
+    try SecureScratch.withDirectory(prefix: "pem") { scratch in
+      let file = scratch.appendingPathComponent("key")
+      try writePrivateFile(material, to: file)
 
-    var args = ["-q", "-p"]
-    switch format {
-    case "openssh": args.append("-o")
-    case "pem": args += ["-m", "PEM"]
-    case "pkcs8": args += ["-m", "PKCS8"]
-    default: throw Failure("Unsupported private key format")
-    }
-
-    if let passphrase {
-      args += ["-N", "", "-f", file.path]
-      var env = childEnv
-      env["SKA_IMPORT_PASSPHRASE"] = "1"
-      env["SSH_ASKPASS"] = try helper("named-askpass").path
-      env["SSH_ASKPASS_REQUIRE"] = "force"
-      let nullFD = open("/dev/null", O_RDONLY | O_CLOEXEC)
-      try require(nullFD >= 0, "Cannot open /dev/null")
-      defer { close(nullFD) }
-      let child = try ForegroundChild("/usr/bin/ssh-keygen", args, env: env, input: nullFD)
-      let callbackPath = GPGPinentry.path(child.pid)
-      let callback = try PrivateAgent.listener(callbackPath)
-      defer { unlink(callbackPath) }
-      try BoundedIO.wait(callback.fd, event: Int16(POLLIN), until: .now.advanced(by: .seconds(10)))
-      try GPGPinentry.respond(
-        listener: callback, child: child.pid,
-        verifyChild: {
-          try require(
-            (try? processPath(child.pid)) == "/usr/bin/ssh-keygen", "Key converter changed")
-        }
-      ) { fd, validate in
-        try validate()
-        try BoundedIO.send(passphrase, to: fd, until: .now.advanced(by: .seconds(3)))
-        let nl: [UInt8] = [10]
-        try nl.withUnsafeBytes {
-          try BoundedIO.send($0, to: fd, until: .now.advanced(by: .seconds(3)))
-        }
+      var args = ["-q", "-p"]
+      switch format {
+      case "openssh": args.append("-o")
+      case "pem": args += ["-m", "PEM"]
+      case "pkcs8": args += ["-m", "PKCS8"]
+      default: throw Failure("Unsupported private key format")
       }
-      try child.wait(15)
-    } else {
-      args += ["-P", "", "-N", "", "-f", file.path]
-      try run("/usr/bin/ssh-keygen", args, env: childEnv, limit: 30, quiet: true)
+
+      if let passphrase {
+        args += ["-N", "", "-f", file.path]
+        var env = childEnv
+        env["SKA_IMPORT_PASSPHRASE"] = "1"
+        env["SSH_ASKPASS"] = try helper("named-askpass").path
+        env["SSH_ASKPASS_REQUIRE"] = "force"
+        let nullFD = open("/dev/null", O_RDONLY | O_CLOEXEC)
+        try require(nullFD >= 0, "Cannot open /dev/null")
+        defer { close(nullFD) }
+        let child = try ForegroundChild("/usr/bin/ssh-keygen", args, env: env, input: nullFD)
+        let callbackPath = GPGPinentry.path(child.pid)
+        let callback = try PrivateAgent.listener(callbackPath)
+        defer { unlink(callbackPath) }
+        try BoundedIO.wait(callback.fd, event: Int16(POLLIN), until: .now.advanced(by: .seconds(10)))
+        try GPGPinentry.respond(
+          listener: callback, child: child.pid,
+          verifyChild: {
+            try require(
+              (try? processPath(child.pid)) == "/usr/bin/ssh-keygen", "Key converter changed")
+          }
+        ) { fd, validate in
+          try validate()
+          try BoundedIO.send(passphrase, to: fd, until: .now.advanced(by: .seconds(3)))
+          let nl: [UInt8] = [10]
+          try nl.withUnsafeBytes {
+            try BoundedIO.send($0, to: fd, until: .now.advanced(by: .seconds(3)))
+          }
+        }
+        try child.wait(15)
+      } else {
+        args += ["-P", "", "-N", "", "-f", file.path]
+        try run("/usr/bin/ssh-keygen", args, env: childEnv, limit: 30, quiet: true)
+      }
+      return try readBoundedFile(file, limit: 65536)
     }
-    return try readBoundedFile(file, limit: 65536)
   }
 
   private static func writePrivateFile(_ bytes: UnsafeRawBufferPointer, to url: URL) throws {
@@ -326,16 +321,6 @@ enum PEMKey {
   }
 
   static func wipeFile(_ url: URL) {
-    let fd = open(url.path, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
-    guard fd >= 0 else { return }
-    defer { close(fd) }
-    var s = stat()
-    if fstat(fd, &s) == 0, s.st_size > 0, s.st_size <= 65536 {
-      let zeros = [UInt8](repeating: 0, count: Int(s.st_size))
-      zeros.withUnsafeBytes { buf in
-        _ = pwrite(fd, buf.baseAddress!, buf.count, 0)
-      }
-      _ = fsync(fd)
-    }
+    SecureScratch.wipeFile(url)
   }
 }

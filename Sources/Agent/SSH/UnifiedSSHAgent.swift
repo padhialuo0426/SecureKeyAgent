@@ -109,6 +109,7 @@ final class UnifiedSSHAgent: @unchecked Sendable {
   static func serve(waitLock: Double = 0) throws {
     try secureDirectory(vault)
     try lock("ssh-daemon", wait: waitLock) {
+      SecureScratch.sweepStale()
       let agent = UnifiedSSHAgent()
       let control = try agent.pool.grants.listenDynamic(
         entries: { [weak agent] in agent?.snapshot() ?? [] },

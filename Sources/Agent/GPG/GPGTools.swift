@@ -3,6 +3,10 @@ import Darwin
 import Foundation
 import Security
 
+#if canImport(KeyModel)
+  import KeyModel
+#endif
+
 enum GPGTools {
   // Resolve and verify once per process, then require the same signed image
   // on subsequent requests. Homebrew updates require restarting the broker.
@@ -11,7 +15,10 @@ enum GPGTools {
     let hash: Data
   }
   private static let originalClient = try? image("gpg")
-  private static let externalClient = try? image("gpg", from: nil)
+  // Production builds trust only the bundled GnuPG binary so an unhardened
+  // Homebrew binary cannot be injected via DYLD_INSERT_LIBRARIES.
+  private static let externalClient: Image? =
+    ManagerBuild.production ? nil : (try? image("gpg", from: nil))
   private static let originalAgent = try? image("gpg-agent")
   static func validateArguments(_ args: [String]) throws {
     let managed = [
@@ -36,15 +43,22 @@ enum GPGTools {
   static func clientMatches(_ peer: SigningPeer) throws -> Bool {
     let actual = try URL(fileURLWithPath: processPath(peer.pid)).resolvingSymlinksInPath().path
     let code = try peer.identity.verifiedCode()
+    let selfCode = try ProcessSecurity.inspect()
+    if !selfCode.adHoc && !code.hardened {
+      return false
+    }
     let trusted = [originalClient, externalClient].compactMap { $0 }.contains {
       $0.path == actual && $0.hash == code.hash
     }
     return trusted && peer.alive
   }
   static func verifyAgent(_ backend: Process) throws {
+    let selfCode = try ProcessSecurity.inspect()
+    let agentCode = try ProcessSecurity.inspect(pid: backend.processIdentifier)
     try require(
       backend.isRunning
-        && (try ProcessSecurity.inspect(pid: backend.processIdentifier).hash) == originalAgent?.hash
+        && agentCode.hash == originalAgent?.hash
+        && (selfCode.adHoc || agentCode.hardened)
         && backend.isRunning, "GnuPG agent identity changed")
   }
   private static func image(_ name: String, from bundle: URL? = bundledTools) throws -> Image {

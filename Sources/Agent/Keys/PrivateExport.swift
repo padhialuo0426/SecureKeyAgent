@@ -90,29 +90,24 @@ enum PrivateExport {
       try rules.permit(id.namedTarget)
       let original = try NamedSSH.directory(key.name).appendingPathComponent("identity")
       try SSHAgent.encrypted(original)
-      // Decrypt a temporary copy inside the private 0700 vault before writing the
+      // Decrypt a temporary copy inside an isolated 0700 scratch directory before writing the
       // destination through SSHExport.withDestination (0600 + cleared ACLs + O_EXCL).
-      try secureDirectory(vault)
-      let scratch = vault.appendingPathComponent(".export-" + UUID().uuidString, isDirectory: true)
-      try require(mkdir(scratch.path, 0o700) == 0, "Cannot prepare export location")
-      let copy = scratch.appendingPathComponent("identity")
-      defer {
-        PEMKey.wipeFile(copy)
-        try? fm.removeItem(at: scratch)
+      try SecureScratch.withDirectory(prefix: "export") { scratch in
+        let copy = scratch.appendingPathComponent("identity")
+        try fm.copyItem(at: original, to: copy)
+        try regular(copy)
+        var env = childEnv
+        env["SKA_EXPORT_DESTINATION"] = destination
+        env["SKA_NAMED"] = key.name
+        env["SSH_ASKPASS"] = try helper("named-askpass").path
+        env["SSH_ASKPASS_REQUIRE"] = "force"
+        try run(
+          "/usr/bin/ssh-keygen", ["-q", "-p", "-N", "", "-f", copy.path], env: env, limit: 180,
+          quiet: true)
+        let current = try NamedSSH.read(key.name)
+        try require(current == id, "Key changed during approval")
+        try SSHImport.withFile(copy, requireOpenSSH: false, save)
       }
-      try fm.copyItem(at: original, to: copy)
-      try regular(copy)
-      var env = childEnv
-      env["SKA_EXPORT_DESTINATION"] = destination
-      env["SKA_NAMED"] = key.name
-      env["SSH_ASKPASS"] = try helper("named-askpass").path
-      env["SSH_ASKPASS_REQUIRE"] = "force"
-      try run(
-        "/usr/bin/ssh-keygen", ["-q", "-p", "-N", "", "-f", copy.path], env: env, limit: 180,
-        quiet: true)
-      let current = try NamedSSH.read(key.name)
-      try require(current == id, "Key changed during approval")
-      try SSHImport.withFile(copy, requireOpenSSH: false, save)
     }
   }
 }

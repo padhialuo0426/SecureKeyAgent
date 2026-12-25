@@ -92,7 +92,6 @@ enum BackupArchive {
           && !["gpg/trustdb.gpg", "gpg/tofu.db", "git-allowed-signers"].contains(path),
         "Unsupported portable entry")
       var binding: Data?
-      if path == "GPG.json" { binding = Passphrase.gpg.binding }
       if path.hasSuffix("/envelope") {
         binding = Data(("SecureKeyAgent/named/v1/" + path.split(separator: "/")[1]).utf8)
       }
@@ -109,7 +108,15 @@ enum BackupArchive {
       let box = try change(record.wrapped, record.identity.binding)
       return SSHRecord(identity: record.identity, wrapped: box, ciphertext: record.ciphertext)
     }
-    return Contents(records: records, files: files, fingerprints: source.fingerprints)
+    let gpgRecords: [GPGRecord]? = try source.gpgRecords?.map { record in
+      try record.validate()
+      let box = try change(record.wrapped, record.binding)
+      return GPGRecord(
+        fingerprint: record.fingerprint, grips: record.grips, wrapped: box,
+        ciphertext: record.ciphertext)
+    }
+    return Contents(
+      records: records, files: files, fingerprints: source.fingerprints, gpgRecords: gpgRecords)
   }
 
   static func encode(_ contents: Contents, password: Data, portable: Bool, reason: String) throws
@@ -176,33 +183,10 @@ enum BackupArchive {
     return (contents, portable)
   }
 
-  // GnuPG 2.5 stores a hybrid key as two files. Its Kyber component can
-  // use the private-key tag. Accept it only as the matching second grip of
-  // a complete hybrid key with an owner-protected ECC component.
   static func validateGPG(_ files: [String: Data], keys: [GPGKey]) throws {
-    let prefix = "gpg/private-keys-v1.d/"
-    var unmatched = Set(files.keys.filter { $0.hasPrefix(prefix) })
-    func contains(_ data: Data, _ label: String) -> Bool { data.range(of: Data(label.utf8)) != nil }
-    for key in keys {
-      let paths = key.grips.map { prefix + $0 + ".key" }
-      let parts = paths.compactMap { files[$0] }
-      guard !parts.isEmpty else { continue }
-      try require(
-        parts.count == paths.count && files["GPG.json"] != nil
-          && !parts.contains(where: { contains($0, "shadowed-private-key") }),
-        "Incomplete or hardware-backed GPG key")
-      try require(contains(parts[0], "protected-private-key"), "Expected a protected software key")
-      if parts.count == 2 {
-        let supported =
-          contains(parts[1], "protected-private-key")
-          || (contains(parts[0], "(ecc ")
-            && (contains(parts[1], "(private-key (kyber768 ")
-              || contains(parts[1], "(private-key (kyber1024 ")))
-        try require(supported, "Unsupported GPG hybrid key format")
-      }
-      unmatched.subtract(paths)
-    }
-    try require(unmatched.isEmpty, "Unknown GPG private material")
+    try require(
+      !files.keys.contains(where: { $0 == "GPG.json" || $0.hasPrefix("gpg/private-keys-v1.d/") }),
+      "Legacy on-disk GPG private files are not supported")
   }
 
   static func main(_ args: [String]) throws {
@@ -292,8 +276,9 @@ enum BackupArchive {
           let privateFiles = source.files.keys.filter {
             $0 == "identity" || $0.hasSuffix("/identity")
           }.count
+          let sealedGPGAccounts = Set((source.gpgRecords ?? []).map(\.account))
           let privateGPG = try GPGKey.list().filter { key in
-            key.grips.allSatisfy { source.files["gpg/private-keys-v1.d/" + $0 + ".key"] != nil }
+            !key.grips.isEmpty && sealedGPGAccounts.contains(GPGRecord.accountKey(for: key.grips))
           }.count
           try require(
             report.deviceBound.isEmpty && !report.privateKeys.isEmpty

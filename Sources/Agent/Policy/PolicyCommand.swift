@@ -207,6 +207,7 @@ enum PolicyCommand {
     var target: String
     var grips = [String]()
     var record: SSHRecord?
+    var gpgRecord: GPGRecord?
     var protectedKey: ProtectedIdentity?
     var selector = name
     var display = name
@@ -224,12 +225,10 @@ enum PolicyCommand {
       grips = k.grips
       if level == .auto {
         try require(!k.revoked, "Revoked GPG key")
-        try require(
-          k.grips.allSatisfy {
-            fm.fileExists(
-              atPath: gpgHome.appendingPathComponent("private-keys-v1.d/" + $0 + ".key").path)
-          }, "No local GPG private key")
-        protectedKey = try .gpg(k)
+        guard let sealed = GPGKeychain.find(grips: k.grips) else {
+          throw Failure("No local GPG private key in Apple Keychain")
+        }
+        gpgRecord = sealed
       }
     case "named":
       let id = try NamedSSH.read(name)
@@ -276,6 +275,8 @@ enum PolicyCommand {
         let envelope: Envelope
         if let record {
           envelope = try Automation.persistent(record, desktop: desktop)
+        } else if let gpgRecord {
+          envelope = try Automation.persistent(gpgRecord, desktop: desktop)
         } else if let protectedKey, protectedKey.target == target {
           try PolicyConsent.warning(display, persistent: true, desktop: desktop)
           let material = try protectedKey.authorizeUse(label: display)

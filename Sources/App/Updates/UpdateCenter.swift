@@ -296,6 +296,7 @@ final class UpdateCenter {
           stopped.append(agent)
           try await services.unregisterForUpdate(agent)
         }
+        try package.verifyBundle(candidate)
         safeToRemove = false
         try await UpdateInstaller.replace(
           current: current, candidate: candidate, launch: UpdateInstaller.relaunch)

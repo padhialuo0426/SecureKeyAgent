@@ -2,6 +2,7 @@
 import CryptoKit
 import Foundation
 import KeyModel
+import Security
 
 private final class GitHubRedirects: NSObject, URLSessionTaskDelegate, Sendable {
   static func allowed(_ url: URL?) -> Bool {
@@ -191,11 +192,63 @@ extension UpdatePackage {
     return next
   }
 
+  private static func inspectMachOSignature(_ url: URL) throws -> (
+    adHoc: Bool, hardened: Bool, teamID: String?
+  ) {
+    var code: SecStaticCode?
+    let flags = SecCSFlags(rawValue: 0)
+    guard SecStaticCodeCreateWithPath(url as CFURL, flags, &code) == errSecSuccess,
+      let code,
+      SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), nil)
+        == errSecSuccess
+    else { throw UpdateError.bundle }
+    var details: CFDictionary?
+    guard
+      SecCodeCopySigningInformation(
+        code, SecCSFlags(rawValue: kSecCSSigningInformation), &details) == errSecSuccess,
+      let values = details as? [String: Any],
+      let options = values[kSecCodeInfoFlags as String] as? NSNumber
+    else { throw UpdateError.bundle }
+    let adHoc = options.uint32Value & 0x2 != 0
+    let hardened = options.uint32Value & 0x10000 != 0
+    let team = values[kSecCodeInfoTeamIdentifier as String] as? String
+    return (adHoc, hardened, (team?.isEmpty == false) ? team : nil)
+  }
+
+  private static func currentTeamID() -> String? {
+    guard Bundle.main.bundleIdentifier == ManagerBuild.identifier else { return nil }
+    var me: SecCode?
+    var image: SecStaticCode?
+    var details: CFDictionary?
+    guard SecCodeCopySelf(SecCSFlags(rawValue: 0), &me) == errSecSuccess, let me,
+      SecCodeCopyStaticCode(me, SecCSFlags(rawValue: 0), &image) == errSecSuccess, let image,
+      SecCodeCopySigningInformation(
+        image, SecCSFlags(rawValue: kSecCSSigningInformation), &details) == errSecSuccess,
+      let values = details as? [String: Any],
+      let options = values[kSecCodeInfoFlags as String] as? NSNumber,
+      options.uint32Value & 0x2 == 0,
+      let team = values[kSecCodeInfoTeamIdentifier as String] as? String, !team.isEmpty
+    else { return nil }
+    return team
+  }
+
   func verifyBundle(_ app: URL) throws {
     guard app.resolvingSymlinksInPath().standardizedFileURL.path == app.standardizedFileURL.path
     else { throw UpdateError.bundle }
     try UpdateTools.run("/usr/bin/codesign", ["--verify", "--strict", "--deep", app.path])
+    let expectedTeam = Self.currentTeamID()
+    let appSig = try Self.inspectMachOSignature(app)
+    guard appSig.hardened else { throw UpdateError.bundle }
+    if let expectedTeam {
+      guard !appSig.adHoc && appSig.teamID == expectedTeam else { throw UpdateError.bundle }
+    }
     let contents = app.appendingPathComponent("Contents")
+    let signersFile = contents.appendingPathComponent("Resources/UpdateSigners")
+    guard
+      signersFile.resolvingSymlinksInPath().standardizedFileURL.path
+        == signersFile.standardizedFileURL.path,
+      FileManager.default.isReadableFile(atPath: signersFile.path)
+    else { throw UpdateError.bundle }
     let data = try Data(contentsOf: contents.appendingPathComponent("Info.plist"))
     guard
       let info = try PropertyListSerialization.propertyList(from: data, format: nil)
@@ -227,6 +280,25 @@ extension UpdatePackage {
       else { throw UpdateError.bundle }
       try UpdateTools.run(
         "/usr/bin/codesign", ["--verify", "--strict", "--arch", "arm64", exe.path])
+      let sig = try Self.inspectMachOSignature(exe)
+      guard sig.hardened else { throw UpdateError.bundle }
+      if let expectedTeam {
+        guard !sig.adHoc && sig.teamID == expectedTeam else { throw UpdateError.bundle }
+      }
+    }
+    for tool in ["Helpers/gpg", "Helpers/gpg-agent"] {
+      let exe = contents.appendingPathComponent(tool)
+      guard FileManager.default.fileExists(atPath: exe.path) else { continue }
+      guard exe.resolvingSymlinksInPath().standardizedFileURL.path == exe.standardizedFileURL.path,
+        FileManager.default.isExecutableFile(atPath: exe.path)
+      else { throw UpdateError.bundle }
+      let sig = try Self.inspectMachOSignature(exe)
+      if !appSig.adHoc {
+        guard !sig.adHoc && sig.hardened else { throw UpdateError.bundle }
+      }
+      if let expectedTeam {
+        guard sig.teamID == expectedTeam else { throw UpdateError.bundle }
+      }
     }
     for agent in BackgroundAgent.allCases {
       let plist = contents.appendingPathComponent("Library/LaunchAgents/\(agent.label).plist")

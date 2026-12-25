@@ -68,20 +68,33 @@ extension LibraryArchive {
         hardware.append(KeyManagerCLI.fingerprint(key.publicBytes))
       }
     }
+    var sealedGPGByAccount = [String: GPGRecord]()
+    for record in contents.gpgRecords ?? [] {
+      try record.validate()
+      try require(
+        sealedGPGByAccount[record.account] == nil, "Duplicate GPG record in backup")
+      sealedGPGByAccount[record.account] = record
+    }
+    var matchedGPGAccounts = Set<String>()
     if let gpg {
       let grips = GPGKey.keys(gpg)
-      let protected = try envelope("GPG.json")
       for entry in ManagedGPG.parse(gpg, rules: PolicyStore.initial()) {
         let parts = grips.first { $0.fingerprint == entry.fingerprint }?.grips ?? []
-        if protected && !parts.isEmpty
-          && parts.allSatisfy({ has("gpg/private-keys-v1.d/" + $0 + ".key") })
-        {
+        let account = parts.isEmpty ? "" : GPGRecord.accountKey(for: parts)
+        if !parts.isEmpty, let record = sealedGPGByAccount[account] {
+          try require(
+            record.fingerprint.uppercased() == entry.fingerprint.uppercased(),
+            "GPG backup record fingerprint mismatch")
+          matchedGPGAccounts.insert(account)
           keys.append(entry.fingerprint)
         } else {
           publicOnly.append(entry.fingerprint)
         }
       }
     }
+    try require(
+      matchedGPGAccounts.count == sealedGPGByAccount.count,
+      "Orphan GPG private key record in backup")
     try require(
       !contents.fingerprints.isEmpty
         && (keys + hardware + publicOnly).sorted() == contents.fingerprints.sorted(),

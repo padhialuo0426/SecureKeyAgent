@@ -13,56 +13,32 @@ struct GPGOperation: Hashable {
 // command and is committed only on its matching final OK.
 struct GPGRequest {
   enum Action: String {
-    case generate = "GENKEY"
-    case exportKey = "EXPORT_KEY"
-    case importKey = "IMPORT_KEY"
-    case change = "PASSWD"
-    case delete = "DELETE_KEY"
     case sign = "PKSIGN"
     case decrypt = "PKDECRYPT"
     var reason: String {
       let text = PromptLanguage.current.text
       switch self {
-      case .delete:
-        return text(
-          "delete a GPG private key", "删除 GPG 私钥", "刪除 GPG 私鑰", "GPG 秘密鍵を削除", "GPG 개인 키 삭제")
-      case .generate:
-        return text("create a GPG key", "生成 GPG 密钥", "產生 GPG 金鑰", "GPG 鍵を作成", "GPG 키 생성")
-      case .exportKey:
-        return text(
-          "export a GPG private key", "导出 GPG 私钥", "匯出 GPG 私鑰", "GPG 秘密鍵を書き出す", "GPG 개인 키 내보내기")
-      case .importKey:
-        return text(
-          "import a GPG private key", "导入 GPG 私钥", "匯入 GPG 私鑰", "GPG 秘密鍵を読み込む", "GPG 개인 키 가져오기")
-      case .change:
-        return text(
-          "change GPG key protection", "更改 GPG 密钥保护", "變更 GPG 金鑰保護", "GPG 鍵の保護を変更", "GPG 키 보호 변경")
       case .sign: return text("sign with GPG", "使用 GPG 签名", "使用 GPG 簽署", "GPG で署名", "GPG 서명")
       case .decrypt: return text("decrypt with GPG", "使用 GPG 解密", "使用 GPG 解密", "GPG で復号", "GPG 복호화")
       }
     }
   }
+  private static let allowedVerbs: Set<String> = [
+    "RESET", "NOP", "BYE", "OPTION", "GETINFO", "AGENT_ID",
+    "HAVEKEY", "KEYINFO", "SETKEY", "SIGKEY", "SETHASH", "SETKEYDESC",
+    "PKSIGN", "PKDECRYPT", "SCD",
+  ]
   private enum Phase { case greeting, idle, active, inquiry, failed }
   private var phase: Phase = .greeting
   private var selected: [String] = []
   private var candidate: [String]?
   private(set) var operation: GPGOperation?
   private var active: Action?
-  private(set) var managementGrips: [String] = []
   func level(_ rules: AccessPolicy) throws -> AccessLevel {
-    guard let action = permittedAction else { throw Failure("Unclassified GPG operation") }
-    let level: AccessLevel
-    if let operation {
-      level = rules.gpgLevel(operation.grips)
-    } else if !managementGrips.isEmpty {
-      level = rules.gpgLevel(managementGrips)
-    } else if (action == .exportKey || action == .change)
-      && rules.rules.contains(where: { $0.key.hasPrefix("gpg/") && $0.value.level == .deny })
-    {
-      level = .deny
-    } else {
-      level = rules.standard
+    guard permittedAction != nil, let operation else {
+      throw Failure("Unclassified GPG operation")
     }
+    let level = rules.gpgLevel(operation.grips)
     try require(level != .deny, "Denied by GPG access policy")
     return level
   }
@@ -84,20 +60,26 @@ struct GPGRequest {
     else { return nil }
     return s.uppercased()
   }
-  mutating func command(_ bytes: Data) throws {
-    if phase == .inquiry && bytes.starts(with: [68, 32]) { return }
+  /// Process one client Assuan line. Returns `true` ONLY when a new `.idle -> .active`
+  /// command begins (never on `INQUIRE` data/`END`/`CAN` continuations or blank/comment lines).
+  @discardableResult
+  mutating func command(_ bytes: Data) throws -> Bool {
+    if phase == .inquiry && bytes.starts(with: [68, 32]) { return false }
     guard phase != .failed && !bytes.contains(0) && !bytes.contains(13) && !bytes.contains(10)
     else { try reject() }
-    if bytes.isEmpty || bytes.first == 35 { return }
+    if bytes.isEmpty || bytes.first == 35 {
+      guard phase == .idle else { try reject() }
+      return false
+    }
     if phase == .inquiry {
-      if bytes == Data("D".utf8) { return }
+      if bytes == Data("D".utf8) { return false }
       if bytes == Data("END".utf8) || bytes == Data("CAN".utf8) {
         if bytes.first == 67 {
           active = nil
           operation = nil
         }
         phase = .active
-        return
+        return false
       }
       try reject()
     }
@@ -109,12 +91,12 @@ struct GPGRequest {
       })
     else { try reject() }
     let verb = String(first)
+    guard Self.allowedVerbs.contains(verb) else { try reject() }
     let words = text.split(separator: " ")
     phase = .active
     operation = nil
     candidate = nil
     active = Action(rawValue: verb)
-    managementGrips = words.dropFirst().compactMap { Self.grip($0) }
     switch verb {
     case "SETKEY", "SIGKEY":
       let previous = selected
@@ -130,14 +112,17 @@ struct GPGRequest {
         try reject()
       }
     case "SETHASH", "SETKEYDESC": break
+    case "SCD":
+      // GnuPG probes `SCD SERIALNO` before key listing; refuse all other smartcard commands.
+      guard words.count == 2 && words[1] == "SERIALNO" else { try reject() }
+      selected = []
     case "PKSIGN", "PKDECRYPT":
       guard !selected.isEmpty else { try reject() }
       operation = GPGOperation(purpose: verb == "PKSIGN" ? .sign : .decrypt, grips: selected)
       selected = []
-    case "GET_PASSPHRASE", "PRESET_PASSPHRASE", "RELOADAGENT", "KILLAGENT":
-      try reject()
     default: selected = []
     }
+    return true
   }
 
   mutating func reply(_ line: Data) throws -> Bool? {

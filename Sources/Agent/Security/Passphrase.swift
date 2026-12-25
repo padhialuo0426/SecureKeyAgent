@@ -50,67 +50,26 @@ struct Envelope: Codable, Equatable {
 }
 enum Passphrase: String {
   case ssh = "SSH"
-  case gpg = "GPG"
-  var file: URL { vault.appendingPathComponent(rawValue + ".json") }
-  func initialize() throws {
-    if fm.fileExists(atPath: file.path) {
-      try regular(file)
-      return
-    }
-    let box = try Envelope.fileProtection()
-    try JSONEncoder().encode(box).write(to: file, options: .withoutOverwriting)
-  }
-  private func secret(approval: SigningAuthorization?, reason: String?) throws -> SymmetricKey {
-    try regular(file)
-    let box = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: file))
-    let raw = try box.unlockFile(
-      reason: reason ?? TouchIDPrompt.gpg.reason(), binding: binding,
-      approval: approval)
-    // The v1 domain is part of the original key format. Renaming it changes the passphrase.
-    return HKDF<SHA256>.deriveKey(
-      inputKeyMaterial: raw, info: Data("TouchBridge/1/\(rawValue)".utf8), outputByteCount: 32)
-  }
-  func emit(
-    to destination: Int32 = STDOUT_FILENO, approval: SigningAuthorization? = nil,
-    reason: String? = nil, beforeWrite: () throws -> Void = {}
-  ) throws {
-    try emitBytes(approval: approval, destination: destination, beforeWrite: beforeWrite) {
-      try secret(approval: approval, reason: reason)
-    }
-  }
   func emitJob(
     _ key: SymmetricKey, to fd: Int32 = STDOUT_FILENO, beforeWrite: () throws -> Void = {}
   ) throws {
-    try emitBytes(approval: nil, destination: fd, beforeWrite: beforeWrite) { key }
-  }
-  private func emitBytes(
-    approval: SigningAuthorization?, destination: Int32, beforeWrite: () throws -> Void,
-    derive: () throws -> SymmetricKey
-  ) throws {
     var s = stat()
     try require(
-      fstat(destination, &s) == 0 && [S_IFIFO, S_IFSOCK].contains(s.st_mode & S_IFMT),
+      fstat(fd, &s) == 0 && [S_IFIFO, S_IFSOCK].contains(s.st_mode & S_IFMT),
       "Expected a private pipe")
     let hex = Array("0123456789abcdef".utf8)
-    let offset = self == .gpg ? 2 : 0
-    try LockedMemory.withBytes(count: 65 + offset) { bytes in
-      let key = try derive()
+    try LockedMemory.withBytes(count: 65) { bytes in
       try require(bytes.baseAddress != nil, "Buffer unavailable")
-      if offset == 2 {
-        bytes[0] = 68
-        bytes[1] = 32
-      }
       key.withUnsafeBytes { raw in
         for i in 0..<32 {
-          bytes[offset + 2 * i] = hex[Int(raw[i] >> 4)]
-          bytes[offset + 2 * i + 1] = hex[Int(raw[i] & 15)]
+          bytes[2 * i] = hex[Int(raw[i] >> 4)]
+          bytes[2 * i + 1] = hex[Int(raw[i] & 15)]
         }
       }
-      bytes[offset + 64] = 10
+      bytes[64] = 10
       try beforeWrite()
-      try approval?.check()
       try BoundedIO.send(
-        UnsafeRawBufferPointer(bytes), to: destination, until: .now.advanced(by: .seconds(3)))
+        UnsafeRawBufferPointer(bytes), to: fd, until: .now.advanced(by: .seconds(3)))
     }
   }
 }

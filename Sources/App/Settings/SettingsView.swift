@@ -476,11 +476,70 @@ private struct SecuritySettingsTab: View {
   @ViewState private var sshMinutes = 10
   @ViewState private var gpgMinutes = 10
   @ViewState private var syncing = false
+  @ViewState private var health: SecurityHealth?
+  @ViewState private var migrating = false
+  @ViewState private var migrationNotice: String?
 
   private let timeoutOptions = [1, 2, 5, 10, 30]
 
   var body: some View {
     Form {
+      if let health {
+        Section(
+          tr("Security & Post-Quantum Storage", "安全与后量子存储", "安全與後量子儲存", "セキュリティと耐量子保護", "보안 및 양자 내성 저장소")
+        ) {
+          LabeledContent(tr("Code Signature", "代码签名", "程式碼簽章", "コード署名", "코드 서명")) {
+            Text(health.signerSummary + (health.hardenedRuntime ? " · Hardened Runtime" : ""))
+              .foregroundStyle(.secondary)
+          }
+          if let sip = health.sipEnabled {
+            LabeledContent("macOS SIP") {
+              Label(
+                sip
+                  ? tr("Enabled", "已开启", "已開啟", "有効", "활성화됨")
+                  : tr("Disabled", "未开启", "未開啟", "無効", "비활성화됨"),
+                systemImage: sip ? "checkmark.shield.fill" : "exclamationmark.triangle.fill"
+              )
+              .foregroundStyle(sip ? Color.green : Color.orange)
+            }
+          }
+          LabeledContent(tr("Keychain Vault", "钥匙串后量子托管", "鑰匙圈後量子託管", "キーチェーン保護", "키체인 양자 내성 보관")) {
+            Text(
+              "SSH \(health.keychainSSHCount) · GPG \(health.keychainGPGCount) · Enclave \(health.enclaveCount)"
+            )
+            .foregroundStyle(.secondary)
+          }
+          if health.hasLegacyDiskKeys {
+            VStack(alignment: .leading, spacing: 8) {
+              Text(
+                tr(
+                  "Legacy on-disk SSH keys detected (\(health.legacyDiskSSHCount)). Migrate to Apple Keychain (ML-KEM-1024 + AES-256-GCM) without changing fingerprints.",
+                  "检测到旧版磁盘 SSH 私钥（\(health.legacyDiskSSHCount) 把）。可无损迁移至 Apple 钥匙串（ML-KEM-1024 + AES-256-GCM），指纹与公钥不变。",
+                  "偵測到舊版磁碟 SSH 私鑰（\(health.legacyDiskSSHCount) 把）。可無損遷移至 Apple 鑰匙圈（ML-KEM-1024 + AES-256-GCM），指紋與公鑰不變。",
+                  "旧形式のディスク SSH 秘密鍵があります（\(health.legacyDiskSSHCount) 件）。指紋を変えずにキーチェーンへ移行できます。",
+                  "이전 디스크 SSH 개인 키가 있습니다(\(health.legacyDiskSSHCount)개). 지문 변경 없이 키체인으로 마이그레이션할 수 있습니다.")
+              )
+              .font(.callout)
+              .foregroundStyle(.secondary)
+              HStack(spacing: 10) {
+                Button(tr("Migrate Legacy SSH", "迁移旧 SSH 私钥", "遷移舊 SSH 私鑰", "旧 SSH 鍵を移行", "이전 SSH 키 마이그레이션")) {
+                  runMigration(["ssh", "migrate", "--all"])
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.slateAccent)
+                .disabled(migrating || store.busy)
+                if migrating { ProgressView().controlSize(.small) }
+              }
+            }
+          }
+          if let notice = migrationNotice {
+            Text(notice)
+              .font(.callout)
+              .foregroundStyle(.secondary)
+          }
+        }
+      }
+
       if store.inventory != nil {
         Section {
           Picker(
@@ -562,14 +621,43 @@ private struct SecuritySettingsTab: View {
       }
     }
     .formStyle(.grouped)
-    .frame(height: 290)
+    .frame(height: 430)
     .onAppear {
       syncFromInventory()
       if store.inventory == nil && !store.busy { store.refresh() }
+      loadHealth()
     }
     .onChange(of: store.inventory?.defaultLevel) { syncFromInventory() }
     .onChange(of: store.inventory?.sshMinutes) { syncFromInventory() }
     .onChange(of: store.inventory?.gpgMinutes) { syncFromInventory() }
+    .onChange(of: store.keys.count) { loadHealth() }
+  }
+
+  private func loadHealth() {
+    Task {
+      guard let data = try? await Backend.call(["doctor", "--json"]),
+        let decoded = try? JSONDecoder().decode(SecurityHealth.self, from: data)
+      else { return }
+      health = decoded
+    }
+  }
+
+  private func runMigration(_ args: [String]) {
+    guard !migrating else { return }
+    migrating = true
+    migrationNotice = nil
+    Task {
+      defer { migrating = false }
+      do {
+        let data = try await Backend.call(args)
+        let msg = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !msg.isEmpty { migrationNotice = msg }
+        store.refresh()
+        loadHealth()
+      } catch {
+        migrationNotice = error.localizedDescription
+      }
+    }
   }
 
   private func syncFromInventory() {

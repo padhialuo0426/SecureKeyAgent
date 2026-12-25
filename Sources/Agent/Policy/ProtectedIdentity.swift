@@ -26,11 +26,6 @@ struct ProtectedIdentity {
       file: NamedSSH.directory(id.name).appendingPathComponent("envelope"),
       domain: Data(("SecureKeyAgent/named/v1/" + id.name).utf8))
   }
-  static func gpg(_ key: GPGKey) throws -> Self {
-    try Self(
-      target: key.target, file: Passphrase.gpg.file, domain: Passphrase.gpg.binding,
-      grips: key.grips)
-  }
 
   func authorizeUse(label: String, temporary: SigningAuthorization? = nil) throws -> SymmetricKey {
     try owner.unlockFile(

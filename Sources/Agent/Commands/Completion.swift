@@ -40,7 +40,7 @@ enum Completion {
     case "lock":
       return args.isEmpty ? ["all", "ssh", "gpg"] : []
     case "doctor":
-      return args.isEmpty ? ["--probe", "--check", "--vault-path", "--security-only"] : []
+      return args.isEmpty ? ["--json", "--probe", "--check", "--vault-path", "--security-only"] : []
     case "help":
       return args.isEmpty ? Help.topics : []
     case "completion":
@@ -69,10 +69,13 @@ enum Completion {
       return []
     case "ssh":
       if args.isEmpty {
-        return ["import", "new", "export", "rm", "serve"]
+        return ["import", "new", "export", "rm", "migrate", "serve"]
       }
       switch args[0] {
       case "rm", "export": return args.count == 1 ? sshNames() : (args[0] == "export" && args.count == 2 ? ["--output"] : [])
+      case "migrate":
+        let named = (try? KeyManagerCLI.entries(NamedSSH.root)) ?? []
+        return args.count == 1 ? ["--all"] + named : []
       case "new":
         if args.count == 2 { return Catalog.ssh.map(\.id) }
         if args.count == 3, let spec = Catalog.ssh.first(where: { $0.id == args[2] }) {

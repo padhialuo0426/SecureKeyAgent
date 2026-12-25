@@ -11,7 +11,7 @@ import Testing
   #expect(legacy.deviceOwner == nil && legacy.sealedSecret == nil)
   let wrappingKey = SymmetricKey(size: .bits256)
   let secret = SymmetricKey(size: .bits256)
-  let binding = Passphrase.gpg.binding
+  let binding = Data("SecureKeyAgent/GPG/v1/test".utf8)
   let sealed = try secret.withUnsafeBytes { raw in
     try LockedMemory.withBytes(count: raw.count) { bytes in
       bytes.copyMemory(from: raw)

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import CryptoKit
 import Darwin
 import Foundation
 import LocalAuthentication
@@ -90,22 +91,102 @@ struct AccessPolicy: Codable, Equatable {
   }
 }
 
-// A single Keychain item makes policy and any persistent capability change atomically.
-// The marker prevents silently falling back to defaults if a saved item disappears.
+// Hardware-authenticated access policy (policy-v2).
+// Policy JSON is signed by a Secure Enclave ML-DSA-87 key requiring user presence
+// (`policy-signer-v2`). The disk marker (`policy-v2`) pins the SHA-256 fingerprint of
+// the signer's public key so deleting or replacing the Keychain item fails closed.
+struct SignedPolicy: Codable, Equatable {
+  let version: Int
+  let payload: Data
+  let publicKey: Data
+  let signature: Data
+}
+
+private struct PolicySignerRecord: Codable {
+  let handle: Data
+  let publicKey: Data
+}
+
 enum PolicyStore {
-  static let marker = vault.appendingPathComponent("policy-v1")
+  static let marker = vault.appendingPathComponent("policy-v2")
+  static let signingContext = Data("SecureKeyAgent/policy/v2".utf8)
+  #if INTEGRATION_FIXTURE
+    static let fixturePolicyFile = vault.appendingPathComponent(".fixture-policy-v2")
+    static let fixtureSignerFile = vault.appendingPathComponent(".fixture-policy-signer")
+  #endif
   static var query: [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: SSHKeychain.service + ".policy",
-      kSecAttrAccount as String: "access-v1", kSecAttrSynchronizable as String: false,
+      kSecAttrAccount as String: "access-v2", kSecAttrSynchronizable as String: false,
     ]
   }
+  private static var signerQuery: [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: SSHKeychain.service + ".policy",
+      kSecAttrAccount as String: "policy-signer-v2", kSecAttrSynchronizable as String: false,
+    ]
+  }
+
+  private static func keyFingerprint(_ publicKey: Data) -> String {
+    SHA256.hash(data: publicKey).map { String(format: "%02x", $0) }.joined()
+  }
+
+  private static func readMarkerHash() throws -> String {
+    let raw = try PolicyFile.read(marker, maximum: 256).0
+    let text = String(decoding: raw, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    try require(
+      text.count == 64 && text.allSatisfy(\.isHexDigit),
+      "Invalid policy-v2 marker; refusing private operations")
+    return text.lowercased()
+  }
+
+  private static func writeMarkerHash(_ hash: String) throws {
+    let fd = open(marker.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    try require(fd >= 0, "Cannot create policy-v2 marker")
+    defer { close(fd) }
+    let bytes = Data((hash + "\n").utf8)
+    let ok = bytes.withUnsafeBytes { raw in
+      guard let base = raw.baseAddress else { return false }
+      var written = 0
+      while written < raw.count {
+        let n = Darwin.write(fd, base.advanced(by: written), raw.count - written)
+        if n < 0 && errno == EINTR { continue }
+        if n <= 0 { return false }
+        written += n
+      }
+      return fsync(fd) == 0
+    }
+    if !ok {
+      unlink(marker.path)
+      throw Failure("Cannot write policy-v2 marker")
+    }
+  }
+
+  static func verify(_ signed: SignedPolicy, expectedKeyHash: String) throws -> AccessPolicy {
+    try require(signed.version == 2, "Unsupported policy version")
+    try require(
+      keyFingerprint(signed.publicKey) == expectedKeyHash,
+      "Policy signature key mismatch; refusing private operations")
+    let valid = try MLDSA87.PublicKey(rawRepresentation: signed.publicKey).isValidSignature(
+      signed.signature, for: signed.payload, context: signingContext)
+    try require(valid, "Invalid policy signature; refusing private operations")
+    let result = try JSONDecoder().decode(AccessPolicy.self, from: signed.payload)
+    try result.validate()
+    return result
+  }
+
   static func load() throws -> AccessPolicy {
+    let data: Data
     #if INTEGRATION_FIXTURE
-      guard fm.fileExists(atPath: marker.path) else { return initial() }
-      // Fixture policy includes full device-bound envelopes normally held in Keychain.
-      let data = try PolicyFile.read(marker, maximum: 1 << 20).0
+      guard fm.fileExists(atPath: fixturePolicyFile.path) else {
+        try require(
+          !fm.fileExists(atPath: marker.path),
+          "Missing Keychain policy; refusing private operations")
+        return initial()
+      }
+      data = try PolicyFile.read(fixturePolicyFile, maximum: 1 << 20).0
     #else
       var args = query
       args[kSecReturnData as String] = true
@@ -118,12 +199,17 @@ enum PolicyStore {
         return initial()
       }
       try SSHKeychain.check(rc)
-      guard let data = item as? Data else { throw Failure("Unreadable policy") }
+      guard let found = item as? Data else { throw Failure("Unreadable policy") }
+      data = found
     #endif
-    let result = try JSONDecoder().decode(AccessPolicy.self, from: data)
-    try result.validate()
-    return result
+    try require(
+      fm.fileExists(atPath: marker.path),
+      "Missing policy-v2 marker; refusing private operations")
+    let expectedHash = try readMarkerHash()
+    let signed = try JSONDecoder().decode(SignedPolicy.self, from: data)
+    return try verify(signed, expectedKeyHash: expectedHash)
   }
+
   static func initial() -> AccessPolicy {
     var result = AccessPolicy()
     result.revision = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
@@ -131,15 +217,83 @@ enum PolicyStore {
     result.gpgMinutes = SigningWindow.current(at: GPGSettings.file)?.minutes ?? 10
     return result
   }
-  static func save(_ policy: AccessPolicy) throws {
-    try policy.validate()
-    let bytes = try JSONEncoder().encode(policy)
+
+  private static func loadOrCreateSigner() throws -> PolicySignerRecord {
+    let markerExists = fm.fileExists(atPath: marker.path)
     #if INTEGRATION_FIXTURE
-      try bytes.write(to: marker, options: .atomic)
+      if fm.fileExists(atPath: fixtureSignerFile.path) {
+        let bytes = try PolicyFile.read(fixtureSignerFile, maximum: 65536).0
+        let record = try JSONDecoder().decode(PolicySignerRecord.self, from: bytes)
+        if markerExists {
+          try require(
+            keyFingerprint(record.publicKey) == (try readMarkerHash()),
+            "Policy signer mismatch; refusing policy update")
+        }
+        return record
+      }
+      try require(!markerExists, "Missing policy signing key; refusing policy update")
+      let key = try MLDSA87.PrivateKey()
+      let record = PolicySignerRecord(
+        handle: key.seedRepresentation, publicKey: key.publicKey.rawRepresentation)
+      try JSONEncoder().encode(record).write(to: fixtureSignerFile, options: .atomic)
+      return record
+    #else
+      var args = signerQuery
+      args[kSecReturnData as String] = true
+      var item: CFTypeRef?
+      let rc = SecItemCopyMatching(args as CFDictionary, &item)
+      if rc == errSecSuccess, let bytes = item as? Data {
+        let record = try JSONDecoder().decode(PolicySignerRecord.self, from: bytes)
+        if markerExists {
+          try require(
+            keyFingerprint(record.publicKey) == (try readMarkerHash()),
+            "Policy signer mismatch; refusing policy update")
+        }
+        return record
+      }
+      try require(
+        rc == errSecItemNotFound && !markerExists,
+        "Missing policy signing key; refusing policy update")
+      let key = try SigningKey(accessControl: policy())
+      let record = PolicySignerRecord(
+        handle: key.dataRepresentation, publicKey: key.publicKey.rawRepresentation)
+      var add = signerQuery
+      add[kSecValueData as String] = try JSONEncoder().encode(record)
+      add[kSecAttrLabel as String] = "SecureKeyAgent · Policy signing key (v2)"
+      add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+      try SSHKeychain.check(SecItemAdd(add as CFDictionary, nil))
+      return record
+    #endif
+  }
+
+  static func save(_ policy: AccessPolicy, reason: String = "update access policy") throws {
+    try policy.validate()
+    let payload = try JSONEncoder().encode(policy)
+    let signer = try loadOrCreateSigner()
+    let signature: Data
+    #if INTEGRATION_FIXTURE
+      let pubKey = try MLDSA87.PublicKey(rawRepresentation: signer.publicKey)
+      signature = try MLDSA87.PrivateKey(
+        seedRepresentation: signer.handle, publicKey: pubKey
+      ).signature(for: payload, context: signingContext)
+    #else
+      signature = try authorize(reason) { ctx in
+        try SigningKey(dataRepresentation: signer.handle, authenticationContext: ctx).signature(
+          for: payload, context: signingContext)
+      }
+    #endif
+    let signed = SignedPolicy(
+      version: 2, payload: payload, publicKey: signer.publicKey, signature: signature)
+    let expectedHash = keyFingerprint(signer.publicKey)
+    _ = try verify(signed, expectedKeyHash: expectedHash)
+    let bytes = try JSONEncoder().encode(signed)
+    #if INTEGRATION_FIXTURE
+      try bytes.write(to: fixturePolicyFile, options: .atomic)
     #else
       var item = query
       item[kSecValueData as String] = bytes
-      item[kSecAttrLabel as String] = "SecureKeyAgent · Access policy"
+      item[kSecAttrLabel as String] = "SecureKeyAgent · Access policy (v2)"
+      item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
       let rc = SecItemAdd(item as CFDictionary, nil)
       if rc == errSecDuplicateItem {
         try SSHKeychain.check(
@@ -147,10 +301,12 @@ enum PolicyStore {
       } else {
         try SSHKeychain.check(rc)
       }
-      if !fm.fileExists(atPath: marker.path) {
-        try Data("1".utf8).write(to: marker, options: .withoutOverwriting)
-      }
     #endif
+    if !fm.fileExists(atPath: marker.path) {
+      try writeMarkerHash(expectedHash)
+    } else {
+      try require(try readMarkerHash() == expectedHash, "Policy marker changed unexpectedly")
+    }
     try require(load() == policy, "Policy read-back mismatch")
     VaultNotifier.post()
   }
@@ -165,12 +321,22 @@ enum PolicyStore {
       try edit(&next)
       try next.validate()
       guard next != old else { return }
-      if next.requiresConfirmation(from: old) && !verifiedByKey {
-        try PolicyConsent.approve(label)
-      }
+      let relaxing = next.requiresConfirmation(from: old)
+      #if INTEGRATION_FIXTURE
+        if relaxing && !verifiedByKey {
+          try PolicyConsent.approve(label)
+        }
+      #endif
       try require(load() == old, "Policy changed while approving")
       next.revision = UUID()
-      try save(next)
+      let t = PromptLanguage.current.text
+      let reason =
+        relaxing
+        ? t("reduce protection for ", "降低保护等级：", "降低保護等級：", "保護レベルを下げる：", "보호 수준 낮추기: ")
+          + label
+        : t("update access policy: ", "更新访问策略：", "更新存取策略：", "アクセスポリシーを更新：", "접근 정책 업데이트: ")
+          + label
+      try save(next, reason: reason)
     }
   }
   static func check(_ original: AccessPolicy) throws {

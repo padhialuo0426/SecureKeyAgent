@@ -57,39 +57,11 @@ enum GPGImport {
   }
 
   private static func killScratchAgent(in scratch: URL) {
-    let sockPath = scratch.appendingPathComponent("S.gpg-agent").path
-    guard fm.fileExists(atPath: sockPath) else { return }
-    if let sock = try? AgentSocket(), (try? sock.attach(sockPath, listening: false)) != nil {
-      _ = Data("KILLAGENT\n".utf8).withUnsafeBytes {
-        Darwin.write(sock.fd, $0.baseAddress, $0.count)
-      }
-      usleep(50_000)
-    }
+    KeyMigration.killScratchAgent(in: scratch)
   }
 
   private static func wipeDirectory(_ dir: URL) {
-    if let items = try? fm.subpathsOfDirectory(atPath: dir.path) {
-      for rel in items {
-        let file = dir.appendingPathComponent(rel)
-        var st = stat()
-        if lstat(file.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && st.st_size > 0 {
-          let fd = open(file.path, O_WRONLY | O_NOFOLLOW | O_CLOEXEC)
-          if fd >= 0 {
-            let zeros = [UInt8](repeating: 0, count: min(Int(st.st_size), 65536))
-            var remaining = Int(st.st_size)
-            while remaining > 0 {
-              let chunk = min(remaining, zeros.count)
-              let written = zeros.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, chunk) }
-              if written <= 0 { break }
-              remaining -= written
-            }
-            _ = fsync(fd)
-            close(fd)
-          }
-        }
-      }
-    }
-    try? fm.removeItem(at: dir)
+    SecureScratch.wipeDirectory(dir)
   }
 
   private static func runScratchGPG(
@@ -155,64 +127,6 @@ enum GPGImport {
     return (p.terminationStatus, outBox.data, errBox.data)
   }
 
-  private static func stripPassphrase(
-    gpgBin: String, scratch: URL, fingerprint: String, oldPassphrase: UnsafeRawBufferPointer
-  ) throws {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: gpgBin)
-    p.environment = [
-      "PATH": ManagerBuild.production ? "/usr/bin:/bin" : "/usr/bin:/bin:/opt/homebrew/bin",
-      "HOME": NSHomeDirectory(),
-      "LANG": "en_US.UTF-8",
-      "GNUPGHOME": scratch.path,
-    ]
-    var args = [
-      "--no-options", "--homedir", scratch.path, "--batch", "--no-tty",
-      "--pinentry-mode", "loopback", "--command-fd", "0", "--status-fd", "2",
-    ]
-    if ManagedGPG.supportsIETF { args.append("--allow-9980") }
-    args += ["--passwd", fingerprint]
-    p.arguments = args
-
-    let inPipe = Pipe()
-    let outPipe = Pipe()
-    let errPipe = Pipe()
-    p.standardInput = inPipe
-    p.standardOutput = outPipe
-    p.standardError = errPipe
-
-    try p.run()
-    let errHandle = errPipe.fileHandleForReading
-    let inHandle = inPipe.fileHandleForWriting
-    var buffer = Data()
-    var promptCount = 0
-    while true {
-      let chunk = errHandle.availableData
-      if chunk.isEmpty { break }
-      buffer.append(chunk)
-      while let nl = buffer.firstIndex(of: 10) {
-        let lineData = buffer[..<nl]
-        buffer.removeSubrange(...nl)
-        let line = String(decoding: lineData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        if line == "[GNUPG:] GET_HIDDEN passphrase.enter" {
-          promptCount += 1
-          if promptCount == 1 {
-            var payload = Data(oldPassphrase)
-            payload.append(10)
-            defer { payload.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
-            try? inHandle.write(contentsOf: payload)
-          } else {
-            try? inHandle.write(contentsOf: Data([10]))
-          }
-        }
-      }
-    }
-    try? inHandle.close()
-    _ = outPipe.fileHandleForReading.readDataToEndOfFile()
-    p.waitUntilExit()
-    try require(p.terminationStatus == 0, "Cannot unlock GPG private key with the given passphrase")
-  }
-
   private static func primaryFingerprints(from colonsOutput: Data) -> [String] {
     var result: [String] = []
     var expectingPrimaryFpr = false
@@ -231,33 +145,6 @@ enum GPGImport {
     return result
   }
 
-  private static func importNormalizedIntoVault(_ secretBundle: Data, gpgBin: String) throws {
-    try GPGAgent.withBroker {
-      let p = Process()
-      p.executableURL = URL(fileURLWithPath: gpgBin)
-      p.environment = childEnv
-      var args = ["--no-options", "--no-autostart", "--homedir", gpgHome.path, "--batch", "--no-tty"]
-        + ManagedGPG.strongCryptoArgs
-      if ManagedGPG.supportsIETF { args.append("--allow-9980") }
-      args.append("--import")
-      p.arguments = args
-      let inPipe = Pipe()
-      let errPipe = Pipe()
-      p.standardInput = inPipe
-      p.standardOutput = FileHandle.nullDevice
-      p.standardError = errPipe
-      try p.run()
-      try? inPipe.fileHandleForWriting.write(contentsOf: secretBundle)
-      try? inPipe.fileHandleForWriting.close()
-      let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-      p.waitUntilExit()
-      if p.terminationStatus != 0 {
-        let detail = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        throw Failure(detail.isEmpty ? "GnuPG import failed" : "GnuPG import failed: \(detail)")
-      }
-    }
-  }
-
   static func add(path: String, passphraseStdin: Bool = false) throws {
     handleShutdown()
     try secureDirectory(vault)
@@ -267,67 +154,85 @@ enum GPGImport {
     defer { sourceData.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
 
     func performImport(passphrase: UnsafeRawBufferPointer?) throws -> [String] {
-      let suffix = String(UUID().uuidString.prefix(8).lowercased())
-      let scratch: URL
-      if vault.path.utf8.count <= 64 {
-        scratch = vault.appendingPathComponent(".gi-" + suffix)
-      } else {
-        scratch = URL(fileURLWithPath: "/tmp/ska-gi-" + suffix)
-      }
-      try require(mkdir(scratch.path, 0o700) == 0, "Cannot prepare temporary GPG directory")
-      defer {
+      let scratchParent = SecureScratch.gpgParent
+      return try SecureScratch.withDirectory(prefix: "gi", in: scratchParent) { scratch in
+        defer { killScratchAgent(in: scratch) }
+        let conf = Data("allow-loopback-pinentry\ndefault-cache-ttl 60\nmax-cache-ttl 60\n".utf8)
+        try conf.write(
+          to: scratch.appendingPathComponent("gpg-agent.conf"), options: .withoutOverwriting)
+        let stagedSource = scratch.appendingPathComponent("in.key")
+        try SecureScratch.writeExclusive(sourceData, to: stagedSource)
+
+        let imp = try runScratchGPG(
+          gpgBin: gpgBin, scratch: scratch, args: ["--import", stagedSource.path],
+          passphrase: passphrase)
+        let listRes = try runScratchGPG(
+          gpgBin: gpgBin, scratch: scratch,
+          args: ["--with-colons", "--with-keygrip", "--list-secret-keys"])
+        let fingerprints = primaryFingerprints(from: listRes.stdout)
+        if fingerprints.isEmpty {
+          let stderrText = String(decoding: imp.stderr, as: UTF8.self)
+          if stderrText.localizedCaseInsensitiveContains("bad passphrase")
+            || stderrText.localizedCaseInsensitiveContains("decryption failed")
+            || stderrText.localizedCaseInsensitiveContains("no passphrase")
+          {
+            throw Failure("This GPG private key is encrypted or the passphrase is incorrect.")
+          }
+          throw Failure("No GPG private key found in the selected file.")
+        }
+
+        // Stop scratch agent before re-protecting each imported primary/subkey with its own
+        // unique 256-bit passphrase and sealing directly into Apple Keychain (no plaintext export).
         killScratchAgent(in: scratch)
-        wipeDirectory(scratch)
-      }
-      let conf = Data("allow-loopback-pinentry\ndefault-cache-ttl 60\nmax-cache-ttl 60\n".utf8)
-      try conf.write(to: scratch.appendingPathComponent("gpg-agent.conf"), options: .withoutOverwriting)
-      let stagedSource = scratch.appendingPathComponent("in.key")
-      let fd = open(stagedSource.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-      try require(fd >= 0, "Cannot stage GPG key")
-      let wroteAll = sourceData.withUnsafeBytes {
-        Darwin.write(fd, $0.baseAddress, $0.count) == $0.count
-      }
-      close(fd)
-      try require(wroteAll, "Cannot write staged GPG key")
-
-      let imp = try runScratchGPG(
-        gpgBin: gpgBin, scratch: scratch, args: ["--import", stagedSource.path],
-        passphrase: passphrase)
-      let listRes = try runScratchGPG(
-        gpgBin: gpgBin, scratch: scratch, args: ["--with-colons", "--list-secret-keys"])
-      let fingerprints = primaryFingerprints(from: listRes.stdout)
-      if fingerprints.isEmpty {
-        let stderrText = String(decoding: imp.stderr, as: UTF8.self)
-        if stderrText.localizedCaseInsensitiveContains("bad passphrase")
-          || stderrText.localizedCaseInsensitiveContains("decryption failed")
-          || stderrText.localizedCaseInsensitiveContains("no passphrase")
-        {
-          throw Failure("This GPG private key is encrypted or the passphrase is incorrect.")
+        let secretKeys = GPGKey.keys(listRes.stdout).filter { key in
+          !key.grips.isEmpty
+            && key.grips.allSatisfy {
+              fm.fileExists(
+                atPath: scratch.appendingPathComponent("private-keys-v1.d/" + $0 + ".key").path)
+            }
         }
-        throw Failure("No GPG private key found in the selected file.")
-      }
+        try require(!secretKeys.isEmpty, "No usable GPG secret key material found")
 
-      if let passphrase, !passphrase.isEmpty {
-        for fpr in fingerprints {
-          try stripPassphrase(
-            gpgBin: gpgBin, scratch: scratch, fingerprint: fpr, oldPassphrase: passphrase)
+        var insertedAccounts: [String] = []
+        do {
+          try lock("gpg-client") {
+            for key in secretKeys {
+              if GPGKeychain.find(grips: key.grips) != nil { continue }
+              var perKeyPass = try GPGKeychain.randomPassphrase()
+              defer { perKeyPass.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
+              for grip in key.grips {
+                let keyFile = scratch.appendingPathComponent("private-keys-v1.d/" + grip + ".key")
+                var keyData = try readBoundedFile(keyFile, limit: 65536)
+                let isProtected = keyData.range(of: Data("protected-private-key".utf8)) != nil
+                let isKyberFragment =
+                  keyData.range(of: Data("(private-key (kyber".utf8)) != nil
+                keyData.withUnsafeMutableBytes { LockedMemory.wipe($0) }
+                if isProtected || !isKyberFragment {
+                  try KeyMigration.reprotectGrip(
+                    grip, in: scratch, oldPassphrase: passphrase, newPassphrase: perKeyPass)
+                }
+              }
+              let record = try KeyMigration.buildRecord(
+                for: key, in: scratch, passphrase: perKeyPass)
+              try GPGKeychain.insert(record)
+              insertedAccounts.append(record.account)
+            }
+
+            // Import ONLY the public certificates into gpgHome (zero secret keys written to disk).
+            for fpr in fingerprints {
+              let pubBytes = try ManagedGPG.publicData(["--export", fpr], home: scratch)
+              let pubFile = scratch.appendingPathComponent("pub-\(fpr).gpg")
+              try pubBytes.write(to: pubFile, options: .withoutOverwriting)
+              _ = try ManagedGPG.publicData(["--import", pubFile.path], home: gpgHome)
+            }
+          }
+        } catch {
+          for account in insertedAccounts { GPGKeychain.deleteRaw(account: account) }
+          throw error
         }
-      }
 
-      var exported = Data()
-      defer { exported.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
-      for fpr in fingerprints {
-        let exp = try runScratchGPG(
-          gpgBin: gpgBin, scratch: scratch, args: ["--export-secret-keys", fpr], passphrase: nil)
-        try require(
-          exp.status == 0 && !exp.stdout.isEmpty,
-          "Cannot prepare GPG private key for import. Check the passphrase.")
-        exported.append(exp.stdout)
+        return fingerprints
       }
-
-      killScratchAgent(in: scratch)
-      try importNormalizedIntoVault(exported, gpgBin: gpgBin)
-      return fingerprints
     }
 
     let imported: [String]

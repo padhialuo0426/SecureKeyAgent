@@ -118,23 +118,29 @@ import Testing
 }
 
 @Test func partialAssuanLineIsNotATransaction() throws {
+  let grip = String(repeating: "A", count: 40)
   var state = GPGRequest()
   var frame = AssuanLines()
   _ = try state.reply(Data("OK".utf8))
-  try Data("GENKEY".utf8).withUnsafeBytes { raw in
+  try state.command(Data(("SIGKEY " + grip).utf8))
+  _ = try state.reply(Data("OK".utf8))
+  try Data("PKSIGN".utf8).withUnsafeBytes { raw in
     try frame.feed(raw) { try state.command($0) }
   }
   #expect(state.permittedAction == nil)
   try Data([10]).withUnsafeBytes { raw in try frame.feed(raw) { try state.command($0) } }
-  #expect(state.permittedAction == .generate)
+  #expect(state.permittedAction == .sign)
   #expect(try state.reply(Data("OK".utf8)) == true)
   #expect(state.permittedAction == nil)
 }
 @Test func canceledInquiryNeverAuthorizes() throws {
+  let grip = String(repeating: "B", count: 40)
   var state = GPGRequest()
   _ = try state.reply(Data("OK".utf8))
-  try state.command(Data("GENKEY".utf8))
-  _ = try state.reply(Data("INQUIRE KEYPARAM".utf8))
+  try state.command(Data(("SETKEY " + grip).utf8))
+  _ = try state.reply(Data("OK".utf8))
+  try state.command(Data("PKDECRYPT".utf8))
+  _ = try state.reply(Data("INQUIRE CIPHERTEXT".utf8))
   #expect(state.permittedAction == nil)
   try state.command(Data("CAN".utf8))
   #expect(state.permittedAction == nil)

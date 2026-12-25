@@ -17,15 +17,25 @@ private func accept(_ s: String, _ state: inout GPGRequest) throws {
   try accept("SETKEY " + grip1, &state)
   try accept("SETKEY --another " + grip2, &state)
   try accept("SETKEYDESC arbitrary", &state)
-  try state.command(command("PKDECRYPT --kem=PQC-PGP"))
+  let started = try state.command(command("PKDECRYPT --kem=PQC-PGP"))
+  #expect(started == true)
   let expected = GPGOperation(purpose: .decrypt, grips: [grip1, grip2])
   #expect(state.operation == expected)
-  _ = try state.reply(command("INQUIRE CIPHERTEXT"))
-  try state.command(command("D data"))
-  try state.command(command("END"))
-  #expect(state.operation == expected)
-  #expect(try state.reply(command("OK")) == true)
-  #expect(state.operation == nil)
+  // Comments or empty lines while active must be rejected so staging cannot re-trigger.
+  #expect(throws: Failure.self) { try state.command(command("# comment")) }
+
+  // Verify INQUIRE -> D -> END returns false (never re-triggers key staging or second auth).
+  var decrypt = GPGRequest()
+  _ = try decrypt.reply(command("OK ready"))
+  try accept("SETKEY " + grip1, &decrypt)
+  try accept("SETKEY --another " + grip2, &decrypt)
+  #expect(try decrypt.command(command("PKDECRYPT --kem=PQC-PGP")) == true)
+  _ = try decrypt.reply(command("INQUIRE CIPHERTEXT"))
+  #expect(try decrypt.command(command("D data")) == false)
+  #expect(try decrypt.command(command("END")) == false)
+  #expect(decrypt.operation == expected)
+  #expect(try decrypt.reply(command("OK")) == true)
+  #expect(decrypt.operation == nil)
 }
 @Test func classifySigningAndIsolation() throws {
   var state = GPGRequest()
@@ -45,15 +55,26 @@ private func accept(_ s: String, _ state: inout GPGRequest) throws {
   #expect(s != GPGScope(terminal: a, operation: .init(purpose: .sign, grips: [grip2])))
 }
 @Test func neverReuseForOtherActions() throws {
-  for action in ["EXPORT_KEY " + grip1, "PASSWD " + grip1, "GENKEY", "RESET", "OTHER"] {
+  for verb in ["RESET", "GETINFO version", "NOP"] {
     var state = GPGRequest()
     _ = try state.reply(command("OK"))
     try accept("SIGKEY " + grip1, &state)
-    try state.command(command(action))
+    try state.command(command(verb))
     #expect(state.operation == nil)
     _ = try state.reply(command("OK"))
     #expect(state.permittedAction == nil)
     #expect(throws: Failure.self) { try state.command(command("PKSIGN")) }
+  }
+  // Disallowed management, smartcard, and arbitrary verbs must be rejected outright.
+  for disallowed in [
+    "EXPORT_KEY " + grip1, "PASSWD " + grip1, "GENKEY", "IMPORT_KEY", "DELETE_KEY " + grip1,
+    "SCD APDU 00", "SCD PKSIGN", "KEYTOCARD " + grip1, "OTHER",
+  ] {
+    var state = GPGRequest()
+    _ = try state.reply(command("OK"))
+    try accept("SIGKEY " + grip1, &state)
+    #expect(throws: Failure.self) { try state.command(command(disallowed)) }
+    #expect(state.permittedAction == nil)
   }
 }
 @Test func requireAcknowledgedSelection() throws {

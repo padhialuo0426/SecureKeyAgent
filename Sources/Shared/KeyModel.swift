@@ -49,6 +49,7 @@ public struct KeyInfo: Codable, Identifiable, Sendable {
   public var revocationCertificate: Bool?
   public var isRevoked: Bool { revoked == true }
   public var hasPrivateMaterial: Bool?
+  public var keychainSealed: Bool?
   public var activityTag: String?
   public var sessions: [AccessSession]?
   public var temporaryGrant: Bool?
@@ -256,8 +257,8 @@ public enum ManagerBuild {
   public static let identifier =
     production ? "local.SecureKeyAgent.manager" : "local.SecureKeyAgent.preview"
   public static let helper = "skamgr"
-  public static let version = "1.4.3"
-  public static let build = "20"
+  public static let version = "1.5.0"
+  public static let build = "21"
   public static let vaultChangedNotification = identifier + ".vaultDidChange"
   public static let mainDirectory = ".local/share/secure-key-agent"
   public static let previewDirectory = "Library/Application Support/SecureKeyAgent Preview"
@@ -299,6 +300,37 @@ public enum CertificateOperation: String, Sendable {
     else { return false }
     if self == .export { return key.parent == nil && primary.revocationCertificate == true }
     return primary.hasPrivateMaterial == true
+  }
+}
+
+public struct SecurityHealth: Codable, Sendable, Equatable {
+  public let signatureMode: String
+  public let signerSummary: String
+  public let hardenedRuntime: Bool
+  public let sipEnabled: Bool?
+  public let fileVaultEnabled: Bool?
+  public let keychainSSHCount: Int
+  public let legacyDiskSSHCount: Int
+  public let keychainGPGCount: Int
+  public let enclaveCount: Int
+
+  public var hasLegacyDiskKeys: Bool { legacyDiskSSHCount > 0 }
+
+  public init(
+    signatureMode: String, signerSummary: String, hardenedRuntime: Bool,
+    sipEnabled: Bool?, fileVaultEnabled: Bool?,
+    keychainSSHCount: Int, legacyDiskSSHCount: Int,
+    keychainGPGCount: Int, enclaveCount: Int
+  ) {
+    self.signatureMode = signatureMode
+    self.signerSummary = signerSummary
+    self.hardenedRuntime = hardenedRuntime
+    self.sipEnabled = sipEnabled
+    self.fileVaultEnabled = fileVaultEnabled
+    self.keychainSSHCount = keychainSSHCount
+    self.legacyDiskSSHCount = legacyDiskSSHCount
+    self.keychainGPGCount = keychainGPGCount
+    self.enclaveCount = enclaveCount
   }
 }
 

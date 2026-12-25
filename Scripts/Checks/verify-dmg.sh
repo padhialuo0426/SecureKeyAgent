@@ -56,12 +56,16 @@ for legacy in ska secure-key-agent askpass job-askpass; do
     exit 1
   fi
 done
-"$helpers/skamgr" --version | grep -q "1.4.3"
+"$helpers/skamgr" --version | grep -q "1.5.0"
 test "$("$helpers/skamgr" doctor --vault-path)" = "$HOME/.local/share/secure-key-agent"
 "$helpers/skamgr" doctor --security-only
 for file in "$helpers/gpg" "$helpers/gpg-agent" "$app"/Contents/Frameworks/*.dylib; do
   codesign --verify --strict "$file"
   if otool -L "$file" | grep -E '^[[:space:]]+/(opt/homebrew|usr/local)/'; then exit 1; fi
+  if otool -l "$file" | grep -q 'cmd LC_RPATH'; then
+    echo "Unexpected LC_RPATH in $file" >&2
+    exit 1
+  fi
 done
 for tool in gpg gpg-agent; do
   env -i PATH=/usr/bin:/bin HOME="$stage" "$helpers/$tool" --version >/dev/null
