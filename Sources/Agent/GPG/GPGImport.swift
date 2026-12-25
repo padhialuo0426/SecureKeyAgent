@@ -83,6 +83,7 @@ enum GPGImport {
               if written <= 0 { break }
               remaining -= written
             }
+            _ = fsync(fd)
             close(fd)
           }
         }
@@ -105,7 +106,7 @@ enum GPGImport {
     var fullArgs = [
       "--no-options", "--homedir", scratch.path, "--batch", "--no-tty",
       "--pinentry-mode", "loopback",
-    ]
+    ] + ManagedGPG.strongCryptoArgs
     if ManagedGPG.supportsIETF { fullArgs.append("--allow-9980") }
 
     let inPipe: Pipe?
@@ -236,6 +237,7 @@ enum GPGImport {
       p.executableURL = URL(fileURLWithPath: gpgBin)
       p.environment = childEnv
       var args = ["--no-options", "--no-autostart", "--homedir", gpgHome.path, "--batch", "--no-tty"]
+        + ManagedGPG.strongCryptoArgs
       if ManagedGPG.supportsIETF { args.append("--allow-9980") }
       args.append("--import")
       p.arguments = args

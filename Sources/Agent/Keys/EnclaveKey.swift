@@ -10,6 +10,7 @@ import LocalAuthentication
 // Only a device-bound representation and public bytes are persisted.
 struct EnclaveKey: Codable {
   static let folder = vault.appendingPathComponent("enclave", isDirectory: true)
+  static let signingContext = Data("SecureKeyAgent/file/v1".utf8)
   let name: String
   let algorithm: String
   let handle: Data
@@ -73,11 +74,11 @@ struct EnclaveKey: Codable {
     case "mldsa87":
       return try SecureEnclave.MLDSA87.PrivateKey(
         dataRepresentation: handle, authenticationContext: ctx
-      ).signature(for: data, context: SecureEnclaveSigner.context)
+      ).signature(for: data, context: Self.signingContext)
     case "mldsa65":
       return try SecureEnclave.MLDSA65.PrivateKey(
         dataRepresentation: handle, authenticationContext: ctx
-      ).signature(for: data, context: SecureEnclaveSigner.context)
+      ).signature(for: data, context: Self.signingContext)
     case "p256-sign":
       return try SecureEnclave.P256.Signing.PrivateKey(
         dataRepresentation: handle, authenticationContext: ctx
@@ -90,10 +91,10 @@ struct EnclaveKey: Codable {
     switch algorithm {
     case "mldsa87":
       ok = try MLDSA87.PublicKey(rawRepresentation: publicBytes).isValidSignature(
-        signature, for: message, context: SecureEnclaveSigner.context)
+        signature, for: message, context: Self.signingContext)
     case "mldsa65":
       ok = try MLDSA65.PublicKey(rawRepresentation: publicBytes).isValidSignature(
-        signature, for: message, context: SecureEnclaveSigner.context)
+        signature, for: message, context: Self.signingContext)
     case "p256-sign":
       ok = try P256.Signing.PublicKey(x963Representation: publicBytes).isValidSignature(
         P256.Signing.ECDSASignature(derRepresentation: signature), for: message)

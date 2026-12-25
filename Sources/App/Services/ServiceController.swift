@@ -30,8 +30,6 @@ actor ServiceController {
     return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
   }
 
-  func selection() async throws -> String { try await query("source", .ssh) }
-
   func state(_ agent: BackgroundAgent) async throws -> AgentState {
     try await diagnose(agent).state
   }
@@ -68,7 +66,7 @@ actor ServiceController {
     try await waitFor(agent, running: false)
   }
 
-  func enable(_ agent: BackgroundAgent, source: String) async throws {
+  func enable(_ agent: BackgroundAgent) async throws {
     guard ManagerBuild.production, Bundle.main.bundleIdentifier == ManagerBuild.identifier else {
       throw RequestError("Use the main SecureKeyAgent application.")
     }
@@ -84,8 +82,7 @@ actor ServiceController {
     guard try await state(agent) == .off else {
       throw RequestError("Service status changed. Refresh and try again.")
     }
-    let args = ["_service", "prepare", agent.rawValue] + (agent == .ssh ? [source] : [])
-    _ = try await Backend.call(args)
+    _ = try await Backend.call(["_service", "prepare", agent.rawValue])
     let job = service(agent)
     if job.status != .enabled { try job.register() }
     if job.status == .requiresApproval { return }

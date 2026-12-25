@@ -2,20 +2,19 @@
 import Darwin
 import Foundation
 
-/// Serves all SSH-capable identities dynamically (Keychain-imported SSH keys,
-/// named SSH/PEM/FIDO keys, legacy local identity, and Apple Secure Enclave
-/// P-256 hardware keys). Re-reads the vault catalog on every request so adding,
-/// importing, or removing keys takes effect immediately without restarting SSH.
+/// Serves all SSH-capable identities dynamically (Keychain-sealed SSH keys,
+/// legacy/FIDO named SSH keys, and Apple Secure Enclave P-256 hardware keys).
+/// Re-reads the vault catalog on every request so adding, importing, or removing
+/// keys takes effect immediately without restarting SSH.
 final class UnifiedSSHAgent: @unchecked Sendable {
   enum Entry {
     case keychain(SSHIdentity)
     case named(SSHIdentity)
-    case local(SSHIdentity)
     case enclave(EnclaveKey, SSHIdentity)
 
     var identity: SSHIdentity {
       switch self {
-      case .keychain(let id), .named(let id), .local(let id), .enclave(_, let id): id
+      case .keychain(let id), .named(let id), .enclave(_, let id): id
       }
     }
   }
@@ -47,23 +46,17 @@ final class UnifiedSSHAgent: @unchecked Sendable {
         }
       }
     }
-    if fm.fileExists(atPath: sshPublic.path),
-      fm.fileExists(atPath: identity.path),
-      let id = try? SSHAgent.localIdentity()
-    {
-      append(.local(id))
-    }
     for (item, id) in EnclaveSSH.allKeys() {
       append(.enclave(item, id))
     }
     return entries
   }
 
-  private func filePool(for id: SSHIdentity, local: Bool) -> FileSigningPool {
-    let key = local ? "local:identity" : "named:" + id.name + ":" + id.fingerprint
+  private func filePool(for id: SSHIdentity) -> FileSigningPool {
+    let key = "named:" + id.name + ":" + id.fingerprint
     return mutex.withLock {
       if let existing = filePools[key] { return existing }
-      let created = FileSigningPool(id: id, local: local, grants: pool.grants)
+      let created = FileSigningPool(id: id, grants: pool.grants)
       filePools[key] = created
       return created
     }
@@ -75,7 +68,6 @@ final class UnifiedSSHAgent: @unchecked Sendable {
       snapshot().compactMap { entry in
         switch entry {
         case .named(let id): "named:" + id.name + ":" + id.fingerprint
-        case .local: "local:identity"
         default: nil
         }
       })
@@ -105,11 +97,7 @@ final class UnifiedSSHAgent: @unchecked Sendable {
       }
     case .named(let id):
       return try ActivityLog.track(.sshSign, key: id.fingerprint) {
-        try filePool(for: id, local: false).sign(packet, peer: peer)
-      }
-    case .local(let id):
-      return try ActivityLog.track(.sshSign, key: id.fingerprint) {
-        try filePool(for: id, local: true).sign(packet, peer: peer)
+        try filePool(for: id).sign(packet, peer: peer)
       }
     case .enclave(let item, let id):
       return try ActivityLog.track(.sshSign, key: KeyManagerCLI.fingerprint(item.publicBytes)) {

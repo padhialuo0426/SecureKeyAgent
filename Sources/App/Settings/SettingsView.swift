@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
 import KeyModel
+import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
@@ -30,7 +31,7 @@ struct SettingsView: View {
         .tag(SettingsTab.security)
 
       if ManagerBuild.production {
-        UpdatesSettingsTab(center: updates)
+        UpdatesSettingsTab(center: updates, navigation: navigation)
           .tabItem { Label(SettingsTab.updates.title, systemImage: SettingsTab.updates.icon) }
           .tag(SettingsTab.updates)
       }
@@ -589,7 +590,17 @@ private struct SecuritySettingsTab: View {
 
 private struct UpdatesSettingsTab: View {
   @Bindable var center: UpdateCenter
-  @Environment(\.openWindow) private var openWindow
+  @Bindable var navigation: SettingsNavigation
+  @Environment(\.scenePhase) private var phase
+  @Environment(\.appearsActive) private var activeWindow
+
+  static var checkTitle: String {
+    tr("Check for Updates…", "检查更新…", "檢查更新…", "アップデートを確認…", "업데이트 확인…")
+  }
+
+  private var countdownActive: Bool {
+    phase == .active && activeWindow && navigation.selectedTab == .updates && center.countdown != nil
+  }
 
   var body: some View {
     Form {
@@ -611,11 +622,11 @@ private struct UpdatesSettingsTab: View {
         Text(
           center.automaticInstall
             ? tr(
-              "When an update is ready, a 60-second countdown appears before restarting.",
-              "检测到新版本时将弹出更新窗口并倒计时 60 秒后重启安装，关闭窗口可推迟。",
-              "偵測到新版本時將彈出視窗並倒數 60 秒後重啟安裝，關閉可延後。",
-              "更新が見つかると 60 秒カウントダウン後に再起動します。閉じると延期できます。",
-              "업데이트가 준비되면 60초 카운트다운 후 재시작됩니다. 창을 닫으면 연기됩니다.")
+              "A 60-second countdown runs while this tab is active. Switch away or close Settings to postpone.",
+              "此标签页在前台时倒计时 60 秒后自动安装并重启，切换标签或关闭设置可推迟。",
+              "此分頁在前景時倒數 60 秒後自動安裝並重啟，切換分頁或關閉設定可延後。",
+              "このタブがアクティブな間に60秒後に再起動します。閉じると延期します。",
+              "이 탭이 활성화된 동안 60초 후 설치됩니다. 닫으면 연기됩니다.")
             : tr(
               "You decide when to download and install new releases.",
               "检测到新版本后，由你决定何时下载并安装。",
@@ -643,36 +654,155 @@ private struct UpdatesSettingsTab: View {
             Text(skipped).foregroundStyle(.secondary)
           }
         }
+      }
+
+      Section {
+        if center.restoring {
+          HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(
+              tr("Restoring background services…", "正在恢复后台服务…", "正在還原背景服務…", "サービスを復元中…", "서비스 복원 중…"))
+          }
+        } else if center.installing {
+          HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(
+              tr(
+                "Downloading, verifying and restarting…", "正在下载、验证并重新启动…", "正在下載、驗證並重新啟動…",
+                "ダウンロード、検証、再起動中…", "다운로드 및 확인 후 재시작 중…"))
+          }
+        } else if center.checking {
+          HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(
+              tr(
+                "Checking GitHub Releases…", "正在检查 GitHub 正式版本…", "正在檢查 GitHub 正式版本…",
+                "GitHub を確認中…", "GitHub 확인 중…"))
+          }
+        } else if let update = center.available {
+          VStack(alignment: .leading, spacing: 6) {
+            Text(
+              "SecureKeyAgent \(update.version.description) · \(Int64(update.size).formatted(.byteCount(style: .file)))"
+            )
+            .font(.headline)
+            Text(
+              tr(
+                "Finish signing and decryption first. Enabled services restart automatically. Temporary approvals will end.",
+                "请先结束签名和解密。更新后会自动恢复已启用的服务，临时授权将失效。",
+                "請先完成簽署與解密。更新後自動還原已啟用的服務，暫時授權會失效。",
+                "署名と復号を先に終了してください。有効なサービスは再起動し、一時承認は終了します。",
+                "서명과 복호화를 먼저 마치세요. 활성 서비스는 재시작되고 임시 승인은 종료됩니다.")
+            )
+            .font(.callout)
+            .foregroundStyle(.secondary)
+          }
+          if !center.busy && center.recoveryCopy == nil {
+            HStack {
+              Button(tr("Skip This Version", "跳过此版本", "略過此版本", "このバージョンをスキップ", "이 버전 건너뛰기")) {
+                center.postpone(skip: true)
+              }
+              Button(tr("Remind Me Later", "稍后提醒", "稍後提醒", "後で通知", "나중에 알림")) {
+                center.postpone(skip: false)
+              }
+              Spacer()
+              if let remaining = center.countdown {
+                Text(
+                  tr("Restart in ", "重启倒计时 ", "重新啟動倒數 ", "再起動まで ", "재시작까지 ")
+                    + String(remaining) + " s"
+                )
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+              }
+            }
+          }
+        }
+
+        if let path = center.recoveryCopy {
+          Button(
+            tr(
+              "Show previous app in Finder", "在访达中显示旧版应用", "在 Finder 顯示舊版", "Finderで表示", "Finder에서 보기"
+            )
+          ) {
+            NSWorkspace.shared.activateFileViewerSelecting([path])
+          }
+        }
+
         if !center.message.isEmpty {
           Text(center.message)
             .font(.callout)
             .foregroundStyle(.secondary)
+            .textSelection(.enabled)
         }
+
+        if center.needsApproval {
+          VStack(alignment: .leading, spacing: 8) {
+            Label(
+              tr(
+                "macOS approval is required for background services.", "后台服务需要 macOS 批准。",
+                "背景服務需要 macOS 核准。", "サービスには macOS の許可が必要です。", "백그라운드 서비스에 macOS 승인이 필요합니다."),
+              systemImage: "lock.shield"
+            )
+            Button(tr("Open Login Items", "打开登录项设置", "打開登入項目設定", "ログイン項目", "로그인 항목")) {
+              SMAppService.openSystemSettingsLoginItems()
+            }
+          }
+        }
+
+        if !center.serviceMessage.isEmpty {
+          VStack(alignment: .leading, spacing: 8) {
+            Text(center.serviceMessage)
+              .font(.callout)
+              .textSelection(.enabled)
+            Button(tr("Retry services", "重试后台服务", "重試背景服務", "再試行", "다시 시도")) {
+              Task { await center.retryServices() }
+            }
+            .disabled(center.busy)
+          }
+        }
+
         HStack {
-          Button(UpdateView.check) {
+          Link(
+            tr("Release notes", "版本说明", "版本說明", "リリースノート", "릴리스 노트"),
+            destination: center.available?.releasePage
+              ?? GitHubRelease.website.appendingPathComponent("releases/latest")
+          )
+          Spacer()
+          Button(Self.checkTitle) {
             Task { await center.check(manual: true) }
           }
-          .disabled(center.busy || center.checking)
-          if center.checking || center.busy {
-            ProgressView().controlSize(.small)
-          }
-          Spacer()
-          if let update = center.available {
-            Button(
-              tr(
-                "Install \(update.version.description)…", "安装 \(update.version.description)…",
-                "安裝 \(update.version.description)…", "\(update.version.description) をインストール…",
-                "\(update.version.description) 설치…")
-            ) {
-              openWindow(id: "updates")
+          if center.available != nil {
+            Button(tr("Update and Restart", "更新并重启", "更新並重新啟動", "更新して再起動", "업데이트 후 재시작")) {
+              Task { await center.install() }
             }
             .buttonStyle(.borderedProminent)
             .tint(.slateAccent)
+            .disabled(!center.failures.isEmpty || center.recoveryCopy != nil)
           }
         }
+        .disabled(center.busy || center.checking)
       }
     }
     .formStyle(.grouped)
-    .frame(height: 320)
+    .frame(height: 430)
+    .onDisappear { center.countdown = nil }
+    .onChange(of: navigation.selectedTab) {
+      if navigation.selectedTab != .updates { center.countdown = nil }
+    }
+    .task(id: countdownActive) {
+      guard countdownActive else { return }
+      while center.countdown != nil && !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        guard !Task.isCancelled else { return }
+        if center.tick() {
+          Task { await center.install() }
+          return
+        }
+      }
+    }
+    .onChange(of: phase, initial: true) {
+      if phase == .active, center.needsApproval, !center.busy {
+        Task { await center.refreshApproval() }
+      }
+    }
   }
 }

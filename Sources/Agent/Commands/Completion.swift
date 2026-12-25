@@ -23,11 +23,6 @@ enum Completion {
     func sshNames() -> [String] {
       ((try? SSHKeychain.names()) ?? []).filter { (try? SSHIdentity.validateName($0)) != nil }
     }
-    func jobs() -> [String] {
-      ((try? fm.contentsOfDirectory(atPath: AutomationJob.root.path)) ?? []).filter {
-        (try? SSHIdentity.validateName($0)) != nil
-      }.sorted()
-    }
     func enclaveNames() -> [String] {
       ((try? KeyManagerCLI.entries(EnclaveKey.folder, extension: ".json")) ?? []).filter {
         (try? SSHIdentity.validateName($0)) != nil
@@ -74,24 +69,15 @@ enum Completion {
       return []
     case "ssh":
       if args.isEmpty {
-        return ["import", "new", "export", "rm", "serve", "serve-local", "job"]
+        return ["import", "new", "export", "rm", "serve"]
       }
       switch args[0] {
-      case "serve": return sshNames().filter { !args.contains($0) }
       case "rm", "export": return args.count == 1 ? sshNames() : (args[0] == "export" && args.count == 2 ? ["--output"] : [])
       case "new":
         if args.count == 2 { return Catalog.ssh.map(\.id) }
         if args.count == 3, let spec = Catalog.ssh.first(where: { $0.id == args[2] }) {
           return spec.sizes.isEmpty ? ["0"] : spec.sizes.map(String.init)
         }
-        if args.count == 4 { return ["--format"] }
-        if args.count == 5 { return ["openssh", "pem", "pkcs8"] }
-        return []
-      case "job":
-        if args.count == 1 { return ["create", "serve", "socket", "pub"] }
-        if args.count == 2 && args[1] != "create" { return jobs() }
-        if args[1] == "create" && args.count == 3 { return ["--algorithm"] }
-        if args[1] == "create" && args.count == 4 { return ["mldsa44-ed25519", "ed25519", "ecdsa"] }
         return []
       default: return []
       }

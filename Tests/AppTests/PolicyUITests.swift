@@ -13,7 +13,7 @@ private func demo(_ group: String, _ identity: String, parent: String? = nil) ->
 }
 
 @Test func confirmationBindsLifetimeAndIdentity() {
-  for group in ["named", "local", "ssh", "gpg"] {
+  for group in ["named", "ssh", "gpg"] {
     var key = demo(group, "fingerprint42")
     #expect(key.supportsSession)
     #expect(KeyAction(.temporary, key: key, keys: [key]).blocked != nil)

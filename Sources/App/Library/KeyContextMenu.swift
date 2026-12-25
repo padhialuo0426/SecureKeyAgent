@@ -47,14 +47,14 @@ struct KeyContextMenu: View {
         store.draft = Draft(provider: .gpg, parent: key)
       }.disabled(key.level == "deny" || key.hasPrivateMaterial == false)
     }
-    if ["named", "enclave"].contains(key.protection) {
+    if ["ssh", "named", "enclave"].contains(key.protection) {
       Button(
         tr("Check Key Pair", "验证密钥对", "驗證金鑰組", "鍵ペアを確認", "키 쌍 확인"), systemImage: "checkmark.shield"
       ) {
         store.check(key)
       }.disabled(key.level == "deny" || key.hasPrivateMaterial == false)
     }
-    if ["enclave", "native"].contains(key.protection) && key.roles.contains("sign") {
+    if key.protection == "enclave" && key.roles.contains("sign") {
       Button(tr("Sign File…", "签署文件…", "簽署檔案…", "ファイルに署名…", "파일 서명…")) {
         store.file(key, sign: true)
       }.disabled(key.level == "deny" || key.hasPrivateMaterial == false)

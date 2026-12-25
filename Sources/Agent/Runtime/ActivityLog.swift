@@ -45,7 +45,6 @@ enum ActivityLog {
       switch sub {
       case "import": return .importKey
       case "new", "subkey": return .create
-      case "job": return args.dropFirst(2).first == "create" ? .create : nil
       default: return nil
       }
     default: return nil

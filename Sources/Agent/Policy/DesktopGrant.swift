@@ -48,11 +48,6 @@ struct DesktopGrant {
       }), entry.provider != .enclave, !entry.isRevoked
     else { throw Failure("Key not available for unattended use") }
     let grant = Self(fingerprint: entry.fingerprint, persistent: args[3] == "persistent")
-    if group == "job" {
-      try require(grant.persistent, "Automation jobs require persistent access")
-      try AutomationJob.update(name, enable: true, desktop: grant)
-      return
-    }
     try PolicyCommand.apply(
       group: group, name: name, level: .auto, persistent: grant.persistent, desktop: grant)
   }

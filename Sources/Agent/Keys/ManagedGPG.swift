@@ -6,6 +6,16 @@ import Foundation
 #endif
 
 enum ManagedGPG {
+  /// Enforce 256-bit post-quantum symmetric protection and SHA-512 digests across
+  /// all GnuPG operations (generation, export, certification, and symmetric envelopes).
+  static let strongCryptoArgs = [
+    "--s2k-mode", "3",
+    "--s2k-cipher-algo", "AES256",
+    "--s2k-digest-algo", "SHA512",
+    "--cipher-algo", "AES256",
+    "--digest-algo", "SHA512",
+    "--cert-digest-algo", "SHA512",
+  ]
   static let supportsIETF: Bool = {
     guard let options = try? publicData(["--dump-options"], detect: false) else { return false }
     return String(decoding: options, as: UTF8.self).split(separator: "\n").contains("--allow-9980")
@@ -162,9 +172,11 @@ enum ManagedGPG {
       try GPGAgent.initialize()
     }
     let kind = algorithm + (bits == 0 ? "" : String(bits))
-    var args = ["--batch", "--no-tty"]
+    var args = ["--batch", "--no-tty"] + strongCryptoArgs + [
+      "--personal-cipher-preferences", "AES256",
+      "--personal-digest-preferences", "SHA512",
+    ]
     if spec.ietf { args.append("--allow-9980") }
-    if !spec.legacy { args += ["--cert-digest-algo", "SHA512"] }
     args += [sub ? "--quick-add-key" : "--quick-gen-key", value, kind, role, expiry]
     let before = Set(try list(PolicyStore.load()).map(\.id))
     try GPGAgent.execute(args)

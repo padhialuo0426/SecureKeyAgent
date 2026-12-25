@@ -67,13 +67,11 @@ struct PolicyActions: View {
   let key: KeyInfo
   let store: Library
   var body: some View {
-    if let group = key.policyGroup, key.policyName != nil {
+    if key.policyGroup != nil, key.policyName != nil {
       Button(policyName("auto") + "…", systemImage: "lock.open.fill") {
         store.confirm(.temporary, key: key)
       }.disabled(key.isRevoked)
-      let levels =
-        group == "job"
-        ? ["deny"] : (key.supportsSession ? ["session", "always", "deny"] : ["always", "deny"])
+      let levels = key.supportsSession ? ["session", "always", "deny"] : ["always", "deny"]
       ForEach(levels, id: \.self) { level in
         Button {
           store.perform(["policy", key.id, level])
@@ -85,11 +83,9 @@ struct PolicyActions: View {
           }
         }
       }
-      if group != "job" {
-        Divider()
-        Button(tr("Inherit default", "继承默认策略", "繼承預設政策", "既定値を継承", "기본값 상속")) {
-          store.perform(["policy", key.id, "--reset"])
-        }
+      Divider()
+      Button(tr("Inherit default", "继承默认策略", "繼承預設政策", "既定値を継承", "기본값 상속")) {
+        store.perform(["policy", key.id, "--reset"])
       }
     }
   }

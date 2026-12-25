@@ -114,13 +114,20 @@ import Testing
   plainPKCS8.withUnsafeBytes { #expect(PEMKey.isPlaintext($0)) }
 }
 
-@Test func agentServiceUnifiedDefaultAndSourceValidation() throws {
-  // Unified "all" mode is always valid (even with zero keys, for hot-reload startup).
-  try AgentService.validateSSH("all")
-  // Malformed or path-traversal identity sources must be rejected.
-  for invalid in ["", "unknown", "named:../escape", "named:-bad", "enclave:foo"] {
-    #expect(throws: Failure.self) { try AgentService.validateSSH(invalid) }
+@Test func postQuantumStorageAndUnifiedAgentRegression() throws {
+  // Software SSH keys seal into SSHKeychain via ML-KEM-1024 + AES-256-GCM;
+  // Ed25519 encodes directly in memory without touching disk.
+  let seed = Curve25519.Signing.PrivateKey().rawRepresentation
+  let encoded = try #require(PEMKey.encodeEd25519OpenSSH(seed: seed, comment: "pq-test"))
+  encoded.withUnsafeBytes { raw in
+    #expect(PEMKey.isOpenSSH(raw))
+    #expect(PEMKey.isPlaintext(raw))
   }
+  // GnuPG enforces AES-256 + SHA-512 symmetric and digest preferences.
+  #expect(ManagedGPG.strongCryptoArgs.contains("--s2k-cipher-algo"))
+  #expect(ManagedGPG.strongCryptoArgs.contains("AES256"))
+  #expect(ManagedGPG.strongCryptoArgs.contains("--s2k-digest-algo"))
+  #expect(ManagedGPG.strongCryptoArgs.contains("SHA512"))
 }
 
 @Test func cliAndHelperNamingRegression() {

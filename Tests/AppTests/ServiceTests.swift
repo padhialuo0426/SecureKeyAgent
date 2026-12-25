@@ -33,9 +33,10 @@ import Testing
   }
 }
 
-@MainActor @Test func terminalSetupUsesAppBinaries() {
-  let setup = ServicesView.setup(
-    for: URL(fileURLWithPath: "/Applications/Mac's Keys.app/Contents/Helpers"))
+@Test func terminalSetupUsesAppBinaries() {
+  let setup = ShellIntegration.envBlock(
+    shell: .zsh,
+    helpersFolder: URL(fileURLWithPath: "/Applications/Mac's Keys.app/Contents/Helpers"))
   #expect(setup.contains("Mac'\\''s Keys.app/Contents/Helpers"))
   #expect(setup.contains("SSH_AUTH_SOCK=") && setup.contains("GNUPGHOME="))
   #expect(!setup.contains(".local/bin"))

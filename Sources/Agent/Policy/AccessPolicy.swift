@@ -31,25 +31,24 @@ struct AccessPolicy: Codable, Equatable {
     for (target, rule) in rules {
       if rule.level == .auto {
         try require(
-          ((target.hasPrefix("ssh/") || target.hasPrefix("named/") || target == "local/identity"
+          ((target.hasPrefix("ssh/") || target.hasPrefix("named/")
             || (target.hasPrefix("gpg/") && !rule.grips.isEmpty))
             && rule.signingEnvelope?.sealedSecret != nil)
-            || ((target.hasPrefix("enclave/") || target == "native/signing")
-              && rule.signingEnvelope == nil && rule.label.hasPrefix("SHA256:"))
-            || (target.hasPrefix("job/") && rule.signingEnvelope == nil), "Invalid auto policy")
+            || (target.hasPrefix("enclave/")
+              && rule.signingEnvelope == nil && rule.label.hasPrefix("SHA256:")),
+          "Invalid auto policy")
       } else {
         try require(rule.signingEnvelope == nil, "Unexpected signing envelope")
       }
     }
   }
   func effective(_ target: String) -> AccessLevel {
-    if target.hasPrefix("job/") { return rules[target]?.level ?? .deny }
     let level = rules[target]?.level ?? standard
-    if target.hasPrefix("named/") || target == "local/identity" {
+    if target.hasPrefix("named/") {
       // Existing file identities keep their per-use default until explicitly changed.
       return rules[target]?.level ?? (standard == .deny ? .deny : .always)
     }
-    if (target == "native/signing" || target.hasPrefix("enclave/")) && level == .session {
+    if target.hasPrefix("enclave/") && level == .session {
       return .always
     }
     return level

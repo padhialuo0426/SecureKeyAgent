@@ -23,8 +23,6 @@ func main(_ rawArgs: [String]) throws {
   try checkManagerLocation(args.first)
   let role = (CommandLine.arguments[0] as NSString).lastPathComponent
   if role == "named-askpass" { return try NamedSSH.ask() }
-  if role == "job-askpass" { return try AutomationJob.ask() }
-  if role == "askpass" { return try askpass() }
   if role == "pinentry" { return try pinentry() }
 
   if args.first == "_complete" {

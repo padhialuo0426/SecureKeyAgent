@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+import CryptoKit
 import Darwin
 import Foundation
+import Security
 
 #if canImport(KeyModel)
   import KeyModel
@@ -90,8 +92,10 @@ enum SSHImport {
     try secureDirectory(vault)
     try lock("ssh-mutate", wait: 2.0) {
       let names = try SSHKeychain.names()
+      let namedFolder = try NamedSSH.directory(name)
       try require(
-        names.count < 24 && !names.contains(name), "Name already exists or 24-key limit reached")
+        names.count < 24 && !names.contains(name) && !fm.fileExists(atPath: namedFolder.path),
+        "Name already exists or 24-key limit reached")
       func importWith(_ passphrase: UnsafeRawBufferPointer?) throws -> SSHRecord {
         try withFile(URL(fileURLWithPath: path), requireOpenSSH: false) { material in
           func sealMaterial(_ bytes: UnsafeMutableRawBufferPointer) throws -> SSHRecord {
@@ -155,6 +159,132 @@ enum SSHImport {
     }
   }
 
+  /// Generate a new SSH key under full post-quantum storage protection:
+  /// - Software keys (`mldsa44-ed25519`, `ed25519`, `ecdsa`, `rsa`) are sealed directly into
+  ///   `SSHKeychain` using Apple Secure Enclave ML-KEM-1024 + AES-256-GCM (`ed25519` is generated
+  ///   entirely in locked memory without touching disk; other algorithms use an ephemeral 256-bit
+  ///   in-memory passphrase over a verified `named-askpass` socket and wipe scratch files with fsync).
+  /// - External FIDO keys (`*-sk`) contain hardware handles only and stay in `NamedSSH`.
+  static func create(_ name: String, kind: String, bits: Int) throws -> String {
+    handleShutdown()
+    guard let spec = Catalog.ssh.first(where: { $0.id == kind }) else {
+      throw Failure("Invalid SSH key type")
+    }
+    try KeyManagerCLI.validateBits(spec, bits)
+    try SSHIdentity.validateName(name)
+    if spec.external {
+      try NamedSSH.create(name, kind: kind, bits: bits)
+      VaultNotifier.post()
+      return "named:" + name
+    }
+    try secureDirectory(vault)
+    return try lock("ssh-mutate", wait: 2.0) {
+      let names = try SSHKeychain.names()
+      let namedFolder = try NamedSSH.directory(name)
+      try require(
+        names.count < 24 && !names.contains(name) && !fm.fileExists(atPath: namedFolder.path),
+        "Name already in use or 24-key limit reached")
+      func sealMaterial(_ bytes: UnsafeMutableRawBufferPointer) throws -> SSHRecord {
+        let id = try importedIdentity(bytes, name: name)
+        for other in names {
+          try require(
+            SSHKeychain.read(other).identity.blob != id.blob,
+            "This key already exists as " + other)
+        }
+        return try SSHRecord.seal(bytes, as: id)
+      }
+
+      let record: SSHRecord
+      if kind == "ed25519" {
+        record = try LockedMemory.withBytes(count: 32) { seedBuf in
+          let rc = SecRandomCopyBytes(kSecRandomDefault, 32, seedBuf.baseAddress!)
+          try require(rc == errSecSuccess, "Cannot generate random key material")
+          var seedData = Data(bytes: seedBuf.baseAddress!, count: 32)
+          defer { seedData.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
+          guard var encoded = PEMKey.encodeEd25519OpenSSH(seed: seedData, comment: name) else {
+            throw Failure("Cannot encode Ed25519 key")
+          }
+          defer { encoded.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
+          return try LockedMemory.withBytes(count: encoded.count) { buf in
+            encoded.copyBytes(to: buf)
+            return try sealMaterial(buf)
+          }
+        }
+      } else {
+        let scratch = vault.appendingPathComponent(".gen-" + UUID().uuidString, isDirectory: true)
+        try require(mkdir(scratch.path, 0o700) == 0, "Cannot prepare key generation workspace")
+        let keyFile = scratch.appendingPathComponent("identity")
+        let pubFile = scratch.appendingPathComponent("identity.pub")
+        defer {
+          PEMKey.wipeFile(keyFile)
+          PEMKey.wipeFile(pubFile)
+          try? fm.removeItem(at: scratch)
+        }
+        record = try LockedMemory.withBytes(count: 64) { passHex in
+          try LockedMemory.withBytes(count: 32) { rawRand in
+            let rc = SecRandomCopyBytes(kSecRandomDefault, 32, rawRand.baseAddress!)
+            try require(rc == errSecSuccess, "Cannot generate ephemeral passphrase")
+            let hex = Array("0123456789abcdef".utf8)
+            for i in 0..<32 {
+              passHex[2 * i] = hex[Int(rawRand[i] >> 4)]
+              passHex[2 * i + 1] = hex[Int(rawRand[i] & 15)]
+            }
+          }
+          let passphrase = UnsafeRawBufferPointer(passHex)
+          var env = childEnv
+          env["SKA_IMPORT_PASSPHRASE"] = "1"
+          env["SSH_ASKPASS"] = try helper("named-askpass").path
+          env["SSH_ASKPASS_REQUIRE"] = "force"
+          let nullFD = open("/dev/null", O_RDONLY | O_CLOEXEC)
+          try require(nullFD >= 0, "Cannot open /dev/null")
+          defer { close(nullFD) }
+          let args =
+            ["-q", "-t", kind] + (bits == 0 ? [] : ["-b", String(bits)])
+            + ["-C", name, "-f", keyFile.path]
+          let child = try ForegroundChild("/usr/bin/ssh-keygen", args, env: env, input: nullFD)
+          let callbackPath = GPGPinentry.path(child.pid)
+          let callback = try PrivateAgent.listener(callbackPath)
+          defer { unlink(callbackPath) }
+          // ssh-keygen invokes SSH_ASKPASS twice when creating an encrypted key (enter + confirm).
+          for passAttempt in 0..<2 {
+            let waitSeconds = passAttempt == 0 ? 180 : 15
+            try BoundedIO.wait(
+              callback.fd, event: Int16(POLLIN), until: .now.advanced(by: .seconds(waitSeconds)))
+            try GPGPinentry.respond(
+              listener: callback, child: child.pid,
+              verifyChild: {
+                try require(
+                  (try? processPath(child.pid)) == "/usr/bin/ssh-keygen", "Key generator changed")
+              }
+            ) { fd, validate in
+              try validate()
+              try BoundedIO.send(passphrase, to: fd, until: .now.advanced(by: .seconds(3)))
+              let nl: [UInt8] = [10]
+              try nl.withUnsafeBytes {
+                try BoundedIO.send($0, to: fd, until: .now.advanced(by: .seconds(3)))
+              }
+            }
+          }
+          try child.wait(30)
+          try SSHAgent.encrypted(keyFile)
+          return try withFile(keyFile, requireOpenSSH: true) { encryptedBytes in
+            var plain = try PEMKey.convertWithKeygen(
+              UnsafeRawBufferPointer(encryptedBytes), to: "openssh", passphrase: passphrase)
+            defer { plain.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
+            return try LockedMemory.withBytes(count: plain.count) { buf in
+              plain.copyBytes(to: buf)
+              return try sealMaterial(buf)
+            }
+          }
+        }
+      }
+
+      try SSHKeychain.insert(record)
+      VaultNotifier.post()
+      return "ssh:" + name
+    }
+  }
+
   static func worker(_ args: [String]) throws {
     handleShutdown()
     let record = try SSHKeychain.read(args[1])
@@ -213,98 +343,28 @@ enum SSHImport {
       try add(args[1], path: args[2])
     case "import" where args.count == 4 && args[3] == "--passphrase-stdin":
       try add(args[1], path: args[2], passphraseStdin: true)
-    case "new" where (3...6).contains(args.count):
+    case "new" where (3...4).contains(args.count):
       let name = args[1]
       let kind = args[2]
       var size = 0
-      var format: KeyInfo.PrivateExportFormat = .openssh
-      var idx = 3
-      if idx < args.count && !args[idx].hasPrefix("-") {
-        guard let parsed = Int(args[idx]) else {
-          throw UsageError("Invalid bit size '\(args[idx])'", topic: "ssh")
+      if args.count == 4 {
+        guard let parsed = Int(args[3]) else {
+          throw UsageError("Invalid bit size '\(args[3])'", topic: "ssh")
         }
         size = parsed
-        idx += 1
       }
-      while idx < args.count {
-        if args[idx] == "--format", idx + 1 < args.count {
-          guard let parsed = KeyInfo.PrivateExportFormat(rawValue: args[idx + 1]) else {
-            throw UsageError("Unsupported format '\(args[idx + 1])' (use openssh, pem, or pkcs8)", topic: "ssh")
-          }
-          format = parsed
-          idx += 2
-        } else {
-          throw UsageError("Unknown option '\(args[idx])'", topic: "ssh")
-        }
-      }
-      try NamedSSH.create(name, kind: kind, bits: size, format: format)
-      VaultNotifier.post()
-      out("named:" + name)
+      out(try create(name, kind: kind, bits: size))
     case "rm" where args.count == 3:
       try secureDirectory(vault)
       try lock("ssh-mutate", wait: 2.0) { try SSHKeychain.remove(args[1], confirm: args[2]) }
       VaultNotifier.post()
-    case "serve":
-      try serve(Array(args.dropFirst()))
-    case "serve-local" where args.count == 1:
-      try SSHAgent.serve()
-    case "local-new" where args.count == 2:
-      try SSHAgent.generate(args[1])
-      VaultNotifier.post()
-    case "serve-named" where args.count == 2:
-      try NamedSSH.serve(args[1])
-    case "socket" where args.count == 2:
-      _ = try NamedSSH.read(args[1])
-      out(NamedSSH.socket(args[1]))
-    case "job":
-      try jobMain(Array(args.dropFirst()))
+    case "serve" where args.count == 1:
+      try UnifiedSSHAgent.serve()
     case "_sign" where args.count == 2 || args.count == 4:
       try ProcessSecurity.validateParent()
       try worker(args)
     default:
       throw UsageError("Unknown ssh subcommand '\(args.first ?? "")'", topic: "ssh")
-    }
-  }
-
-  private static func jobMain(_ args: [String]) throws {
-    switch args.first {
-    case "create" where args.count == 4 && args[2] == "--algorithm":
-      try AutomationJob.generate(args[1], kind: args[3])
-      VaultNotifier.post()
-    case "serve" where args.count == 2:
-      try AutomationJob.serve(args[1])
-    case "socket" where args.count == 2:
-      _ = try AutomationJob.read(args[1])
-      out(AutomationJob.socket(args[1]))
-    case "pub" where args.count == 2:
-      out(try AutomationJob.read(args[1]).line)
-    default:
-      throw UsageError("Invalid ssh job command", hint: "Usage: skamgr ssh job <create|serve|socket|pub> ...", topic: "ssh")
-    }
-  }
-
-  static func serve(_ namesArg: [String] = [], waitLock: Double = 0) throws {
-    try secureDirectory(vault)
-    try lock("ssh-daemon", wait: waitLock) {
-      let names = namesArg.isEmpty ? try SSHKeychain.names() : namesArg
-      try require(
-        !names.isEmpty && names.count <= 24 && Set(names).count == names.count,
-        "Select 1–24 distinct identities")
-      let keys = try names.map { try SSHKeychain.read($0).identity }
-      let pool = SigningPool()
-      let control = try pool.grants.listen(
-        allowed: keys, sessions: { [weak pool] in pool?.sessionSummary() ?? [:] })
-      defer {
-        withExtendedLifetime(control) {}
-        unlink(TemporaryGrants.path(false))
-      }
-      try SSHAgent.listen(prune: pool.prune) { request, peer in
-        return try SSHFrame.route(request, keys: keys) { id, packet in
-          try ActivityLog.track(.sshSign, key: id.fingerprint) {
-            try pool.sign(id, packet, peer: peer)
-          }
-        }
-      }
     }
   }
 }

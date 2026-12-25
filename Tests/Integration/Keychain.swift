@@ -11,9 +11,9 @@ func test() throws {
   let temp = URL(fileURLWithPath: "/tmp/ska-" + UUID().uuidString)
   try fm.createDirectory(at: temp, withIntermediateDirectories: false)
   defer { try? fm.removeItem(at: temp) }
-  let binary = temp.appendingPathComponent("secure-key-agent")
+  let binary = temp.appendingPathComponent("skamgr")
   let vault = temp.appendingPathComponent("vault")
-  let candidate = fm.currentDirectoryPath + "/.build/SecureKeyAgent Preview.app/Contents/Helpers/secure-key-agent"
+  let candidate = fm.currentDirectoryPath + "/.build/SecureKeyAgent Preview.app/Contents/Helpers/skamgr"
   try fm.copyItem(at: URL(fileURLWithPath: candidate), to: binary)
   @discardableResult func call(_ args: [String], bin: URL = binary, ok: Bool = true) throws
     -> String
@@ -37,14 +37,14 @@ func test() throws {
     }
     return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
   }
-  let v = try call(["vault-path"])
+  let v = try call(["doctor", "--vault-path"])
   guard
     URL(fileURLWithPath: v).resolvingSymlinksInPath().path
       == temp.resolvingSymlinksInPath().appendingPathComponent("vault").path,
-    try call(["ssh", "list"]).isEmpty
+    try call(["ls", "--ssh", "--plain"]).isEmpty
   else { throw Failed(step: "isolation") }
   var pending = [String: String]()
-  defer { for (name, fp) in pending { _ = try? call(["ssh", "remove", name, fp]) } }
+  defer { for (name, fp) in pending { _ = try? call(["ssh", "rm", name, fp]) } }
   for name in ["ecdsa", "mldsa44-ed25519"] {
     let flags = name == "ecdsa" ? ["-b", "521"] : []
     let keygen = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
@@ -57,25 +57,25 @@ func test() throws {
     pending[name] = String(fp)
     try call(["ssh", "import", name, name], ok: false)
     try call(["ssh", "import", "duplicate", name], ok: false)
-    try call(["ssh", "remove", name, "SHA256:no"], ok: false)
+    try call(["ssh", "rm", name, "SHA256:no"], ok: false)
     guard try SHA256.hash(data: Data(contentsOf: original)) == hash else {
       throw Failed(step: "original changed")
     }
     try fm.removeItem(at: original)
     guard
-      try call(["ssh", "public", name]).split(separator: " ").prefix(2)
+      try call(["pub", name]).split(separator: " ").prefix(2)
         == pub.split(separator: " ").prefix(2)
     else { throw Failed(step: "public key mismatch") }
   }
-  guard try call(["ssh", "list"]).split(separator: "\n").count == 2 else {
+  guard try call(["ls", "--ssh", "--plain"]).split(separator: "\n").count == 2 else {
     throw Failed(step: "count")
   }
   if CommandLine.arguments.contains("--interactive") {
     guard isatty(STDIN_FILENO) == 1 else { throw Failed(step: "Interactive terminal required") }
-    try call(["ssh", "timeout", "10"])
+    try call(["policy", "timeout", "10", "--ssh"])
     let server = Process()
     server.executableURL = binary
-    server.arguments = ["ssh", "serve", "ecdsa"]
+    server.arguments = ["ssh", "serve"]
     server.standardOutput = FileHandle.nullDevice
     try server.run()
     do {
@@ -100,7 +100,7 @@ func test() throws {
         "Both signatures verified. Press Return to revoke the grant and start the cancellation test."
       )
       guard readLine() != nil else { throw Failed(step: "Missing user confirmation") }
-      try call(["ssh", "lock"])
+      try call(["lock", "ssh"])
       print("Cancel the next request to verify revocation.")
       guard server.isRunning && fm.fileExists(atPath: socket.path) else {
         throw Failed(step: "Agent stopped before negative test")
@@ -111,10 +111,10 @@ func test() throws {
     }
   }
   for (name, fp) in pending {
-    try call(["ssh", "remove", name, fp])
+    try call(["ssh", "rm", name, fp])
     pending.removeValue(forKey: name)
   }
-  guard try call(["ssh", "list"]).isEmpty else { throw Failed(step: "cleanup") }
+  guard try call(["ls", "--ssh", "--plain"]).isEmpty else { throw Failed(step: "cleanup") }
   print(
     "PASS · isolated Keychain import, listing, duplicate rejection, source integrity and deletion")
 }

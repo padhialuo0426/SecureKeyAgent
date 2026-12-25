@@ -61,7 +61,7 @@ Choose **Check for Updates…** from the app menu or the **About** window to che
 ### How automatic checks work
 
 - **Daily checks** are enabled by default and only run while SecureKeyAgent is open.
-- **Automatic installation** is off by default. If you turn it on, any verified update found by a background check starts a 60-second countdown while the update window is visible before downloading and installing. Turning off update checks also disables automatic installation, and manual checks always wait for your confirmation.
+- **Automatic installation** is off by default. If you turn it on, any verified update found by a background check opens **Settings → Updates** and starts a 60-second countdown before downloading and installing. Turning off update checks also disables automatic installation, and manual checks always wait for your confirmation.
 - **Remind Me Later** (or closing the window) defers the prompt until the next check. **Skip This Version** silences automatic prompts for that release only — you can still pick it up manually later.
 
 ### What happens when you click Update and Restart

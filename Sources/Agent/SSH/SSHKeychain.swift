@@ -52,13 +52,20 @@ struct SSHRecord: Codable, Equatable {
   let ciphertext: Data
   static func seal(_ data: UnsafeMutableRawBufferPointer, as id: SSHIdentity) throws -> SSHRecord {
     try id.validate()
-    let key = try WrappingKey(accessControl: policy())
-    let pair = try key.publicKey.encapsulate()
-    let bytes = try LockedMemory.seal(data, using: pair.sharedSecret, binding: id.binding)
-    return SSHRecord(
-      identity: id,
-      wrapped: Envelope(key: key.dataRepresentation, ct: pair.encapsulated, deviceOwner: true),
-      ciphertext: bytes)
+    #if INTEGRATION_FIXTURE
+      let env = try Envelope.fileProtection()
+      let sharedSecret = SymmetricKey(data: env.ct)
+      let bytes = try LockedMemory.seal(data, using: sharedSecret, binding: id.binding)
+      return SSHRecord(identity: id, wrapped: env, ciphertext: bytes)
+    #else
+      let key = try WrappingKey(accessControl: policy())
+      let pair = try key.publicKey.encapsulate()
+      let bytes = try LockedMemory.seal(data, using: pair.sharedSecret, binding: id.binding)
+      return SSHRecord(
+        identity: id,
+        wrapped: Envelope(key: key.dataRepresentation, ct: pair.encapsulated, deviceOwner: true),
+        ciphertext: bytes)
+    #endif
   }
   enum Purpose {
     case sign(SigningAuthorization?)
@@ -97,7 +104,7 @@ struct SSHRecord: Codable, Equatable {
           rules.effective(identity.target) == .session
             && approval.window.revision == rules.revision, "Authorization no longer shared")
       }
-      secret = try wrapped.unlock(reason: reason, binding: identity.binding, approval: approval)
+      secret = try wrapped.unlockFile(reason: reason, binding: identity.binding, approval: approval)
     }
     try PolicyStore.check(rules)
     return try LockedMemory.withOpened(ciphertext, using: secret, binding: identity.binding, use)
@@ -124,30 +131,54 @@ enum SSHKeychain {
       throw Failure("Keychain \(status): \(why)")
     }
   }
-  static func names() throws -> [String] {
-    var q = query()
-    q[kSecReturnAttributes as String] = true
-    q[kSecMatchLimit as String] = kSecMatchLimitAll
-    var items: CFTypeRef?
-    let rc = SecItemCopyMatching(q as CFDictionary, &items)
-    if rc == errSecItemNotFound { return [] }
-    try check(rc)
-    guard let rows = items as? [[String: Any]] else { throw Failure("Invalid Keychain result") }
-    return try rows.map { row in
-      guard let name = row[kSecAttrAccount as String] as? String else {
-        throw Failure("Missing account")
-      }
+  #if INTEGRATION_FIXTURE
+    private static var fixtureDir: URL { vault.appendingPathComponent(".fixture-keychain", isDirectory: true) }
+    private static func fixtureFile(_ name: String) throws -> URL {
       try SSHIdentity.validateName(name)
-      return name
-    }.sorted()
+      return fixtureDir.appendingPathComponent(name + ".json")
+    }
+  #endif
+  static func names() throws -> [String] {
+    #if INTEGRATION_FIXTURE
+      guard fm.fileExists(atPath: fixtureDir.path) else { return [] }
+      try secureDirectory(fixtureDir)
+      return try fm.contentsOfDirectory(atPath: fixtureDir.path).compactMap { file -> String? in
+        guard file.hasSuffix(".json") else { return nil }
+        let name = String(file.dropLast(5))
+        try SSHIdentity.validateName(name)
+        return name
+      }.sorted()
+    #else
+      var q = query()
+      q[kSecReturnAttributes as String] = true
+      q[kSecMatchLimit as String] = kSecMatchLimitAll
+      var items: CFTypeRef?
+      let rc = SecItemCopyMatching(q as CFDictionary, &items)
+      if rc == errSecItemNotFound { return [] }
+      try check(rc)
+      guard let rows = items as? [[String: Any]] else { throw Failure("Invalid Keychain result") }
+      return try rows.map { row in
+        guard let name = row[kSecAttrAccount as String] as? String else {
+          throw Failure("Missing account")
+        }
+        try SSHIdentity.validateName(name)
+        return name
+      }.sorted()
+    #endif
   }
   static func read(_ name: String) throws -> SSHRecord {
     try SSHIdentity.validateName(name)
-    var q = query(name)
-    q[kSecReturnData as String] = true
-    var item: CFTypeRef?
-    try check(SecItemCopyMatching(q as CFDictionary, &item))
-    guard let data = item as? Data else { throw Failure("Missing sealed record") }
+    #if INTEGRATION_FIXTURE
+      let url = try fixtureFile(name)
+      try regular(url)
+      let data = try Data(contentsOf: url)
+    #else
+      var q = query(name)
+      q[kSecReturnData as String] = true
+      var item: CFTypeRef?
+      try check(SecItemCopyMatching(q as CFDictionary, &item))
+      guard let data = item as? Data else { throw Failure("Missing sealed record") }
+    #endif
     let record = try JSONDecoder().decode(SSHRecord.self, from: data)
     try record.identity.validate()
     try require(record.identity.name == name, "Mismatched Keychain record")
@@ -156,20 +187,36 @@ enum SSHKeychain {
   static func insert(_ record: SSHRecord) throws {
     let name = record.identity.name
     let data = try JSONEncoder().encode(record)
-    var q = query(name)
-    q[kSecAttrLabel as String] = "SecureKeyAgent SSH · " + name
-    q[kSecValueData as String] = data
-    try check(SecItemAdd(q as CFDictionary, nil))
-    do {
-      let stored = try read(name)
-      try require(
-        stored.identity == record.identity && stored.ciphertext == record.ciphertext
-          && stored.wrapped.key == record.wrapped.key && stored.wrapped.ct == record.wrapped.ct,
-        "Keychain read-back failed")
-    } catch {
-      try check(SecItemDelete(query(name) as CFDictionary))
-      throw error
-    }
+    #if INTEGRATION_FIXTURE
+      try secureDirectory(fixtureDir)
+      let url = try fixtureFile(name)
+      try data.write(to: url, options: .withoutOverwriting)
+      do {
+        let stored = try read(name)
+        try require(
+          stored.identity == record.identity && stored.ciphertext == record.ciphertext
+            && stored.wrapped.key == record.wrapped.key && stored.wrapped.ct == record.wrapped.ct,
+          "Keychain read-back failed")
+      } catch {
+        try? fm.removeItem(at: url)
+        throw error
+      }
+    #else
+      var q = query(name)
+      q[kSecAttrLabel as String] = "SecureKeyAgent SSH · " + name
+      q[kSecValueData as String] = data
+      try check(SecItemAdd(q as CFDictionary, nil))
+      do {
+        let stored = try read(name)
+        try require(
+          stored.identity == record.identity && stored.ciphertext == record.ciphertext
+            && stored.wrapped.key == record.wrapped.key && stored.wrapped.ct == record.wrapped.ct,
+          "Keychain read-back failed")
+      } catch {
+        try check(SecItemDelete(query(name) as CFDictionary))
+        throw error
+      }
+    #endif
   }
   static func remove(_ name: String, confirm fingerprint: String) throws {
     let id = try read(name).identity
@@ -179,7 +226,11 @@ enum SSHKeychain {
     try PolicyStore.change("remove automatic signing " + name) { rules in
       rules.retireCapability(id.target)
     }
-    try check(SecItemDelete(query(name) as CFDictionary))
+    #if INTEGRATION_FIXTURE
+      try fm.removeItem(at: try fixtureFile(name))
+    #else
+      try check(SecItemDelete(query(name) as CFDictionary))
+    #endif
     guard try !names().contains(name) else { throw Failure("Item still present") }
     out("Removed Keychain copy: " + name)
   }

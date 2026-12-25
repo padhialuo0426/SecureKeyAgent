@@ -47,16 +47,16 @@ for agent in ssh gpg; do
   test "$(plutil -extract ProgramArguments.2 raw "$plist")" = "run"
   test "$(plutil -extract ProgramArguments.3 raw "$plist")" = "$agent"
 done
-for link in askpass named-askpass job-askpass pinentry; do
+for link in named-askpass pinentry; do
   test "$(readlink "$helpers/$link")" = skamgr
 done
-for legacy in ska secure-key-agent; do
+for legacy in ska secure-key-agent askpass job-askpass; do
   if [ -e "$helpers/$legacy" ] || [ -L "$helpers/$legacy" ]; then
     echo "Legacy $legacy symlink must not be bundled" >&2
     exit 1
   fi
 done
-"$helpers/skamgr" --version | grep -q "1.4.2"
+"$helpers/skamgr" --version | grep -q "1.4.3"
 test "$("$helpers/skamgr" doctor --vault-path)" = "$HOME/.local/share/secure-key-agent"
 "$helpers/skamgr" doctor --security-only
 for file in "$helpers/gpg" "$helpers/gpg-agent" "$app"/Contents/Frameworks/*.dylib; do

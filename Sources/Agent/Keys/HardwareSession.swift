@@ -7,17 +7,8 @@ import LocalAuthentication
 /// state is serialized. The hardware ACL always has the final say.
 enum HardwareSession {
   static func item(_ id: String, fingerprint: String) throws -> EnclaveKey {
-    let key: EnclaveKey
-    if id == "native:signing" {
-      try regular(SecureEnclaveSigner.handle)
-      key = EnclaveKey(
-        name: "signing", algorithm: "mldsa87",
-        handle: try Data(contentsOf: SecureEnclaveSigner.handle),
-        publicBytes: try Data(contentsOf: SecureEnclaveSigner.publicKey))
-    } else {
-      try require(id.hasPrefix("enclave:"), "Not a hardware key")
-      key = try EnclaveKey.read(String(id.dropFirst(8)))
-    }
+    try require(id.hasPrefix("enclave:"), "Not a hardware key")
+    let key = try EnclaveKey.read(String(id.dropFirst(8)))
     try require(
       KeyManagerCLI.fingerprint(key.publicBytes) == fingerprint, "Hardware identity changed")
     return key
@@ -30,7 +21,7 @@ enum HardwareSession {
     let fingerprint = args[1]
     let mode = args[2]
     let key = try item(id, fingerprint: fingerprint)
-    let target = id == "native:signing" ? "native/signing" : key.target
+    let target = key.target
     let rules = try PolicyStore.load()
     try rules.permit(target)
     let resume = mode == "resume"

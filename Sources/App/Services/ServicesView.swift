@@ -39,15 +39,6 @@ enum ServicesView {
   static var title: String {
     tr("Background Services", "后台服务", "背景服務", "バックグラウンドサービス", "백그라운드 서비스")
   }
-
-  static func setup(for folder: URL) -> String {
-    let escaped = folder.path.replacingOccurrences(of: "'", with: "'\\''")
-    return """
-      export PATH='\(escaped)':"$PATH"
-      export SSH_AUTH_SOCK="$HOME/\(ManagerBuild.mainDirectory)/agent.sock"
-      export GNUPGHOME="$HOME/\(ManagerBuild.mainDirectory)/gpg"
-      """
-  }
 }
 
 struct ServicesPanel: View {
@@ -55,21 +46,12 @@ struct ServicesPanel: View {
   let monitor: ServiceStatusMonitor
   @Environment(\.scenePhase) private var phase
   @ViewState private var controller = ServiceController()
-  @ViewState private var source = "all"
   @ViewState private var busy = false
   @ViewState private var problem: String?
   @ViewState private var copiedEndpoint: BackgroundAgent?
 
   private var diagnostics: [BackgroundAgent: ServiceDiagnostic] { monitor.diagnostics }
   private var states: [BackgroundAgent: AgentState] { monitor.states }
-
-  private var choices: [KeyInfo] {
-    store.keys.filter { ["named", "local"].contains($0.protection) }
-  }
-  private var hasImported: Bool { store.keys.contains { $0.protection == "ssh" } }
-  private var selectedExists: Bool {
-    source == "all" || (source == "imported" ? hasImported : choices.contains { $0.id == source })
-  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
@@ -114,41 +96,14 @@ struct ServicesPanel: View {
               }.font(.callout).foregroundStyle(.secondary)
             }
             if agent == .ssh {
-              Picker(tr("Identities", "提供密钥", "提供金鑰", "鍵", "키"), selection: $source) {
-                Text(
-                  tr(
-                    "All SSH & Secure Enclave keys", "全部 SSH 与安全隔区密钥", "全部 SSH 與安全隔離區金鑰",
-                    "すべての SSH・Secure Enclave 鍵", "모든 SSH 및 Secure Enclave 키")
-                ).tag("all")
-                Text(tr("Imported keys only", "仅已导入的密钥", "僅已匯入的金鑰", "読み込み済みのみ", "가져온 키만"))
-                  .tag("imported")
-                ForEach(choices) { key in Text(key.name + " · " + key.algorithm).tag(key.id) }
-              }
-              .disabled(states[agent] != .off)
-              if states[agent] == .running && source == "all" {
-                Text(
-                  tr(
-                    "New, imported, and deleted SSH keys take effect automatically.",
-                    "新增、导入或删除 SSH 密钥会自动生效，无需重启服务。",
-                    "新增、匯入或刪除 SSH 金鑰會自動生效，無需重啟服務。",
-                    "追加・読み込み・削除した SSH 鍵は自動的に反映されます。",
-                    "추가·가져오기·삭제한 SSH 키는 자동으로 반영됩니다.")
-                ).font(.callout).foregroundStyle(.secondary)
-              } else if states[agent] == .running {
-                Text(
-                  tr(
-                    "Disable SSH before changing identities.", "切换密钥来源前请先停用 SSH。", "切換金鑰前請先停用 SSH。",
-                    "鍵の切り替え前に SSH を無効にします。", "키를 변경하기 전에 SSH를 비활성화하세요.")
-                ).font(.callout)
-              }
-              if !selectedExists {
-                Text(
-                  tr(
-                    "Create an SSH key first or choose an existing one.",
-                    "请先创建 SSH 密钥，或选择已有密钥。", "請先建立或選擇 SSH 金鑰。",
-                    "SSH 鍵を作成または選択します。", "SSH 키를 만들거나 선택하세요.")
-                ).foregroundStyle(.secondary)
-              }
+              Text(
+                tr(
+                  "Serves all SSH and Secure Enclave P-256 keys automatically. Changes take effect without restarting.",
+                  "自动提供全部 SSH 与安全隔区 P-256 密钥。新增、导入或删除密钥无需重启服务。",
+                  "自動提供全部 SSH 與安全隔離區 P-256 金鑰。新增、匯入或刪除金鑰無需重啟服務。",
+                  "すべての SSH・Secure Enclave P-256 鍵を自動提供します。変更は再起動なしで反映されます。",
+                  "모든 SSH 및 Secure Enclave P-256 키를 자동으로 제공합니다. 변경 사항은 재시작 없이 반영됩니다.")
+              ).font(.callout).foregroundStyle(.secondary)
             }
             endpointRow(for: agent)
             if let state = states[agent] {
@@ -157,8 +112,7 @@ struct ServicesPanel: View {
                 case .off:
                   Button(tr("Enable", "启用", "啟用", "有効にする", "활성화")) {
                     change(agent, enable: true)
-                  }.buttonStyle(.borderedProminent).tint(.slateAccent).disabled(
-                    agent == .ssh && !selectedExists)
+                  }.buttonStyle(.borderedProminent).tint(.slateAccent)
                 case .approval:
                   Button(tr("Open Login Items", "打开登录项设置", "打開登入項目設定", "ログイン項目", "로그인 항목")) {
                     SMAppService.openSystemSettingsLoginItems()
@@ -271,10 +225,6 @@ struct ServicesPanel: View {
     Task {
       defer { busy = false }
       let agents = BackgroundAgent.allCases.filter { only == nil || only == $0 }
-      async let selectionResult: Result<String, Error>? = {
-        guard only != .gpg else { return nil }
-        do { return .success(try await controller.selection()) } catch { return .failure(error) }
-      }()
       let reports = await withTaskGroup(
         of: (BackgroundAgent, Result<ServiceDiagnostic, Error>).self
       ) { group in
@@ -300,15 +250,6 @@ struct ServicesPanel: View {
         case nil: break
         }
       }
-      if let selectionOutcome = await selectionResult {
-        switch selectionOutcome {
-        case .success(let saved):
-          let validTags = Set(["all", "imported"] + choices.map(\.id))
-          source = validTags.contains(saved) ? saved : "all"
-        case .failure(let error):
-          problem = error.localizedDescription
-        }
-      }
     }
   }
 
@@ -318,7 +259,7 @@ struct ServicesPanel: View {
     Task {
       do {
         if enable {
-          try await controller.enable(agent, source: source)
+          try await controller.enable(agent)
         } else {
           try await controller.disable(agent)
           UpdateCenter.shared.resolved(agent)

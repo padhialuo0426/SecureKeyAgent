@@ -429,7 +429,7 @@ struct LibraryOverview: View {
             )),
         systemImage: "lock.open.fill"
       ).foregroundStyle(Color.unattended(scheme: scheme, contrast: contrast))
-      if !temporary, let group = key.policyGroup, group != "job" {
+      if !temporary, key.policyGroup != nil {
         Button(
           tr(
             "Require approval every time (L2)", "改为每次验证（L2）", "改為每次驗證（L2）", "毎回確認 (L2)",

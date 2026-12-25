@@ -44,10 +44,10 @@ import Testing
 @Test func signatureContext() throws {
   let testKey = try MLDSA87.PrivateKey()
   let data = Data("example".utf8)
-  let signature = try testKey.signature(for: data, context: SecureEnclaveSigner.context)
-  #expect(SecureEnclaveSigner.valid(testKey.publicKey, data, signature))
-  #expect(!SecureEnclaveSigner.valid(testKey.publicKey, data + Data([1]), signature))
-  #expect(!SecureEnclaveSigner.valid(testKey.publicKey, data, try testKey.signature(for: data)))
+  let signature = try testKey.signature(for: data, context: EnclaveKey.signingContext)
+  #expect(testKey.publicKey.isValidSignature(signature, for: data, context: EnclaveKey.signingContext))
+  #expect(!testKey.publicKey.isValidSignature(signature, for: data + Data([1]), context: EnclaveKey.signingContext))
+  #expect(!testKey.publicKey.isValidSignature(try testKey.signature(for: data), for: data, context: EnclaveKey.signingContext))
 }
 
 @Test func localizedReasons() {
@@ -63,7 +63,7 @@ import Testing
   let sign = TouchIDPrompt.ssh("project", "SHA256:abcdefghijklmnop")
   #expect(sign.reason(.en) == "sign with the SSH key “project” (SHA256:abcdefghijkl…)")
   #expect(sign.reason(.simplified).contains("使用 SSH 密钥“project”签名"))
-  let operations: [TouchIDPrompt] = [sign, .gpg, .legacySSH, .file(4, "abcd"), .signTest, .kemTest]
+  let operations: [TouchIDPrompt] = [sign, .gpg, .file(4, "abcd"), .signTest, .kemTest]
   for operation in operations {
     for language in PromptLanguage.allCases {
       let value = operation.reason(language)

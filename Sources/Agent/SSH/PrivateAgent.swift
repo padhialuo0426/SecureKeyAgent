@@ -35,8 +35,8 @@ enum PrivateAgent {
     throw Failure("Cannot start private agent")
   }
   static func withKey<T>(
-    _ bytes: UnsafeMutableRawBufferPointer, wipeAfterWrite: Bool, local: Bool = false,
-    job: String? = nil, named: String? = nil, approve: Approval? = nil,
+    _ bytes: UnsafeMutableRawBufferPointer, wipeAfterWrite: Bool,
+    named: String? = nil, approve: Approval? = nil,
     _ body: (AgentSocket) throws -> T
   ) throws -> T {
     let staging = URL(fileURLWithPath: "/tmp/ska-" + UUID().uuidString)
@@ -62,32 +62,28 @@ enum PrivateAgent {
         socket.packet(timeout: 4) == Data([12, 0, 0, 0, 0]),
         "OpenSSH private socket activation unavailable")
       try load(
-        bytes, path: loader, agent: socket, local: local, job: job, named: named, approve: approve,
+        bytes, path: loader, agent: socket, named: named, approve: approve,
         wipe: wipeAfterWrite)
       return try body(socket)
     }
   }
 
   private static func load(
-    _ material: UnsafeMutableRawBufferPointer, path: String, agent: AgentSocket, local: Bool,
-    job: String?, named: String?, approve: Approval?,
+    _ material: UnsafeMutableRawBufferPointer, path: String, agent: AgentSocket,
+    named: String?, approve: Approval?,
     wipe: Bool
   ) throws {
     let server = try listener(path)
     let input = Pipe()
     var environment = childEnv
-    // Askpass for local identities must resolve the same user Keychain as the broker.
-    if !local { environment["HOME"] = vault.path }
+    // Askpass for named file identities must resolve the same user Keychain as the broker.
+    if named == nil { environment["HOME"] = vault.path }
     environment["SSH_AUTH_SOCK"] = path
-    if let job {
-      environment["SKA_JOB"] = job
-      environment["SSH_ASKPASS"] = try helper("job-askpass").path
-    }
     if let named {
       environment["SKA_NAMED"] = named
       environment["SSH_ASKPASS"] = try helper("named-askpass").path
-    }
-    if !local {
+      environment["SSH_ASKPASS_REQUIRE"] = "force"
+    } else {
       environment["SSH_ASKPASS_REQUIRE"] = "never"
       environment.removeValue(forKey: "SSH_ASKPASS")
     }

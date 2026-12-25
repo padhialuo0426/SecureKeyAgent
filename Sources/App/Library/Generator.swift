@@ -12,7 +12,6 @@ struct Generator: View {
   @ViewState private var size = 0
   @ViewState private var usage: String
   @ViewState private var expiry = "1y"
-  @ViewState private var sshFormat: KeyInfo.PrivateExportFormat = .openssh
   init(store: Library, draft: Draft) {
     self.store = store
     self.draft = draft
@@ -38,9 +37,6 @@ struct Generator: View {
     if !options.contains(usage) { options.insert(usage, at: 0) }
     return options
   }
-  private var supportsNativePEM: Bool {
-    provider == .ssh && ["rsa", "ecdsa"].contains(spec?.id ?? "")
-  }
   private func syncAlgorithmSelection() {
     if !algorithms.contains(where: { $0.id == choice }) {
       choice = algorithms.first?.id ?? ""
@@ -51,9 +47,6 @@ struct Generator: View {
       size = current.sizes.first ?? 0
     } else if spec?.sizes.isEmpty == true {
       size = 0
-    }
-    if !supportsNativePEM && sshFormat != .openssh {
-      sshFormat = .openssh
     }
   }
   var spec: Algorithm? { algorithms.first { $0.id == choice } ?? algorithms.first }
@@ -77,11 +70,6 @@ struct Generator: View {
         "可选 RFC 格式。GnuPG 操作需加 --allow-9980。", "選用 RFC 格式。GnuPG 指令需加 --allow-9980。",
         "RFC 形式です。GnuPG で --allow-9980 が必要です。", "RFC 형식입니다. GnuPG에서 --allow-9980 옵션이 필요합니다.")
     }
-    if spec?.legacy == true {
-      return tr(
-        "Legacy algorithm. Use only when required for interoperability.", "旧算法，仅建议用于兼容旧系统。",
-        "舊演算法，僅建議用於舊系統。", "旧式の方式です。互換性が必要な場合のみ使用してください。", "호환성에만 권장되는 이전 알고리즘입니다.")
-    }
     if spec?.external == true {
       return tr(
         "Requires a compatible FIDO authenticator and OpenSSH provider.",
@@ -90,27 +78,12 @@ struct Generator: View {
     }
     switch provider {
     case .ssh:
-      if sshFormat == .pem {
-        return tr(
-          "Encrypted PEM file. Confirm twice to set its device-bound passphrase.",
-          "以加密 PEM 格式保存。生成时需两次验证以设置设备绑定口令。",
-          "以加密 PEM 格式儲存。需驗證兩次以設定裝置綁定密碼。",
-          "暗号化された PEM ファイルです。デバイス固有のパスフレーズを 2 回確認します。",
-          "암호화된 PEM 파일입니다. 기기 전용 암호를 두 번 확인합니다.")
-      }
-      if sshFormat == .pkcs8 {
-        return tr(
-          "Encrypted PKCS#8 PEM file. Confirm twice to set its device-bound passphrase.",
-          "以加密 PKCS#8 PEM 格式保存。生成时需两次验证以设置设备绑定口令。",
-          "以加密 PKCS#8 PEM 格式儲存。需驗證兩次以設定裝置綁定密碼。",
-          "暗号化された PKCS#8 PEM ファイルです。デバイス固有のパスフレーズを 2 回確認します。",
-          "암호화된 PKCS#8 PEM 파일입니다. 기기 전용 암호를 두 번 확인합니다.")
-      }
       return tr(
-        "Encrypted OpenSSH file. Confirm twice to set its device-bound passphrase.",
-        "OpenSSH 文件加密保存。生成时需两次验证以设置设备绑定口令。", "OpenSSH 檔案加密儲存。需驗證兩次以設定裝置綁定密碼。",
-        "暗号化された OpenSSH ファイルです。デバイス固有のパスフレーズを 2 回確認します。", "암호화된 OpenSSH 파일입니다. 기기 전용 암호를 두 번 확인합니다."
-      )
+        "Sealed in Apple Keychain with Secure Enclave ML-KEM-1024 + AES-256-GCM. Exportable as OpenSSH, PEM, or PKCS#8.",
+        "使用安全隔区 ML-KEM-1024 + AES-256-GCM 密封保存至钥匙串，需要时可导出 OpenSSH、PEM 或 PKCS#8。",
+        "使用安全隔離區 ML-KEM-1024 + AES-256-GCM 密封儲存至鑰匙圈，需要時可匯出 OpenSSH、PEM 或 PKCS#8。",
+        "Secure Enclave の ML-KEM-1024 + AES-256-GCM でキーチェーンに保護保存されます。OpenSSH / PEM / PKCS#8 で書き出し可能。",
+        "Secure Enclave ML-KEM-1024 + AES-256-GCM으로 키체인에 보호 저장됩니다. OpenSSH, PEM, PKCS#8로 내보낼 수 있습니다.")
     case .enclave:
       return tr(
         "Device-bound hardware key. Only the public key can be exported.", "硬件密钥绑定此设备，只能导出公钥。",
@@ -193,7 +166,7 @@ struct Generator: View {
           fieldLabel(tr("Algorithm", "算法", "演算法", "アルゴリズム", "알고리즘"))
           Picker(tr("Algorithm", "算法", "演算法", "アルゴリズム", "알고리즘"), selection: $choice) {
             if algorithms.isEmpty { Text("—").tag("") }
-            ForEach(algorithms) { a in Text(a.title + (a.legacy ? " ⚠︎" : "")).tag(a.id) }
+            ForEach(algorithms) { a in Text(a.title).tag(a.id) }
           }.labelsHidden()
             .onChange(of: choice) { syncAlgorithmSelection() }
         }
@@ -208,18 +181,6 @@ struct Generator: View {
                 set: { size = $0.value }
               )
             ) { String($0.value) }
-          }
-        }
-        if supportsNativePEM {
-          GridRow {
-            fieldLabel(tr("Format", "格式", "格式", "形式", "형식"))
-            LiquidGlassTabs(options: KeyInfo.PrivateExportFormat.allCases, selection: $sshFormat) {
-              switch $0 {
-              case .openssh: "OpenSSH"
-              case .pem: "PEM"
-              case .pkcs8: "PKCS#8"
-              }
-            }
           }
         }
         if provider == .gpg {
@@ -241,8 +202,8 @@ struct Generator: View {
         }
       }
       Spacer(minLength: 0)
-      Label(note, systemImage: spec?.legacy == true ? "exclamationmark.triangle" : "info.circle")
-        .font(.callout).foregroundStyle(spec?.legacy == true ? Color.orange : Color.secondary)
+      Label(note, systemImage: "info.circle")
+        .font(.callout).foregroundStyle(Color.secondary)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
       HStack {
@@ -253,9 +214,7 @@ struct Generator: View {
           guard let spec, valid else { return }
           switch provider {
           case .ssh:
-            var args = ["ssh", "new", name, spec.id, String(bits)]
-            if sshFormat != .openssh { args += ["--format", sshFormat.rawValue] }
-            store.create(args)
+            store.create(["ssh", "new", name, spec.id, String(bits)])
           case .enclave: store.create(["enclave", "new", name, spec.id])
           case .gpg:
             store.create([

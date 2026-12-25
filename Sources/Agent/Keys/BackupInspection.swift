@@ -45,17 +45,14 @@ extension LibraryArchive {
       keys.append(record.identity.fingerprint)
     }
     for (path, bytes) in files {
-      if path == "identity.pub" || (path.hasPrefix("named-ssh/") && path.hasSuffix("/identity.pub"))
-      {
+      if path.hasPrefix("named-ssh/") && path.hasSuffix("/identity.pub") {
         let prefix = String(path.dropLast("identity.pub".count))
         let fields = String(decoding: bytes, as: UTF8.self).split(whereSeparator: \.isWhitespace)
         guard fields.count >= 2, let blob = Data(base64Encoded: String(fields[1])),
           blob.starts(with: SSHFrame.field(Data(fields[0].utf8)))
         else { throw Failure("Invalid SSH public key") }
         let fp = KeyManagerCLI.fingerprint(blob)
-        let complete =
-          try has(prefix + "identity")
-          && envelope(prefix.isEmpty ? "SSH.json" : prefix + "envelope")
+        let complete = try has(prefix + "identity") && envelope(prefix + "envelope")
         if !complete {
           publicOnly.append(fp)
         } else if fields[0].hasPrefix("sk-") {
@@ -69,9 +66,6 @@ extension LibraryArchive {
           path == "enclave/" + key.name + ".json" && !key.handle.isEmpty && !key.publicBytes.isEmpty
             && Catalog.enclave.contains { $0.id == key.algorithm }, "Invalid hardware key")
         hardware.append(KeyManagerCLI.fingerprint(key.publicBytes))
-      } else if path == "signing.pub" {
-        let fp = KeyManagerCLI.fingerprint(bytes)
-        if has("signing.se") { hardware.append(fp) } else { publicOnly.append(fp) }
       }
     }
     if let gpg {

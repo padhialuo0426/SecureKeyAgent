@@ -3,7 +3,7 @@ import KeyModel
 import SwiftUI
 
 @main struct KeyManagerApp: App {
-  @Environment(\.openWindow) private var openWindow
+  @Environment(\.openSettings) private var openSettings
   @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
   @AppStorage(ManagerLanguage.preferenceKey) private var appLanguage = AppLanguageOption.system.rawValue
   @ViewState private var store = Library()
@@ -18,7 +18,8 @@ import SwiftUI
         .disabled(updates.busy)
         .onChange(of: updates.showWindow, initial: true) {
           if updates.showWindow {
-            openWindow(id: "updates")
+            settingsNav.open(.updates)
+            openSettings()
             updates.showWindow = false
           }
         }
@@ -29,7 +30,7 @@ import SwiftUI
         }
     }.defaultSize(width: 1040, height: 690)
       .commands {
-        AboutCommands()
+        AboutCommands(settingsNav: settingsNav)
         CommandGroup(after: .toolbar) {
           Toggle(
             tr("Show in Menu Bar", "在菜单栏显示", "在選單列顯示", "メニューバーに表示", "메뉴 막대에 표시"),
@@ -54,12 +55,7 @@ import SwiftUI
       .id(appLanguage)
     }
     .menuBarExtraStyle(.menu)
-    #if SECURE_KEY_MANAGER && !INTEGRATION_FIXTURE
-      Window(UpdateView.title, id: "updates") { UpdateView(center: updates).id(appLanguage) }
-        .windowResizability(.contentSize)
-        .restorationBehavior(.disabled)
-    #endif
-    Window(AboutView.title, id: "about") { AboutView().id(appLanguage) }
+    Window(AboutView.title, id: "about") { AboutView(settingsNav: settingsNav).id(appLanguage) }
       .windowResizability(.contentSize)
       .restorationBehavior(.disabled)
   }
@@ -501,12 +497,12 @@ struct Inspector: View {
             store.draft = Draft(provider: .gpg, parent: key)
           }.buttonStyle(.bordered).disabled(key.level == "deny" || key.hasPrivateMaterial == false)
         }
-        if ["named", "enclave"].contains(key.protection) {
+        if ["ssh", "named", "enclave"].contains(key.protection) {
           Button(tr("Check Key Pair", "验证密钥对", "驗證金鑰組", "鍵ペアを確認", "키 쌍 확인")) {
             store.check(key)
           }.buttonStyle(.bordered).disabled(key.level == "deny" || key.hasPrivateMaterial == false)
         }
-        if ["enclave", "native"].contains(key.protection) && key.roles.contains("sign") {
+        if key.protection == "enclave" && key.roles.contains("sign") {
           HStack(spacing: 10) {
             Button(tr("Sign File…", "签署文件…", "簽署檔案…", "ファイルに署名…", "파일 서명…")) {
               store.file(key, sign: true)

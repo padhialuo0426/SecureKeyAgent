@@ -33,18 +33,19 @@ enum NamedSSH {
         && bytes.starts(with: SSHFrame.field(Data(id.algorithm.utf8))), "Unsupported SSH algorithm")
     return id
   }
-  static func create(
-    _ name: String, kind: String, bits: Int, format: KeyInfo.PrivateExportFormat = .openssh
-  ) throws {
+  static func create(_ name: String, kind: String, bits: Int) throws {
     guard let spec = Catalog.ssh.first(where: { $0.id == kind }) else {
       throw Failure("Invalid SSH key type")
     }
     try KeyManagerCLI.validateBits(spec, bits)
+    try SSHIdentity.validateName(name)
     try secureDirectory(vault)
     try secureDirectory(root)
     let folder = try directory(name)
     try lock("named-" + name) {
-      try require(mkdir(folder.path, 0o700) == 0, "Name already in use")
+      try require(
+        !(try SSHKeychain.names()).contains(name) && mkdir(folder.path, 0o700) == 0,
+        "Name already in use")
       var keep = false
       defer { if !keep { try? fm.removeItem(at: folder) } }
       let key = folder.appendingPathComponent("identity")
@@ -53,15 +54,10 @@ enum NamedSSH {
         to: folder.appendingPathComponent("envelope"), options: .withoutOverwriting)
       var vars = childEnv
       vars["SSH_ASKPASS"] = try helper("named-askpass").path
+      vars["SSH_ASKPASS_REQUIRE"] = "force"
       vars["SKA_NAMED"] = name
-      var formatArgs: [String] = []
-      switch format {
-      case .openssh: break
-      case .pem: formatArgs = ["-m", "PEM"]
-      case .pkcs8: formatArgs = ["-m", "PKCS8"]
-      }
       let args =
-        ["-q", "-t", kind] + (bits == 0 ? [] : ["-b", String(bits)]) + formatArgs
+        ["-q", "-t", kind] + (bits == 0 ? [] : ["-b", String(bits)])
         + ["-C", name, "-f", key.path]
       try run("/usr/bin/ssh-keygen", args, env: vars, limit: 180)
       try SSHAgent.encrypted(key)
@@ -75,9 +71,16 @@ enum NamedSSH {
     guard ["/usr/bin/ssh-keygen", "/usr/bin/ssh-add"].contains(path),
       let grand = TerminalSession.info(parent)?.kp_eproc.e_ppid,
       try ProcessSecurity.inspect(pid: grand).hash == ProcessSecurity.inspect().hash,
-      TerminalSession.info(parent)?.kp_eproc.e_ppid == grand, getppid() == parent,
-      let name = ProcessInfo.processInfo.environment["SKA_NAMED"]
+      TerminalSession.info(parent)?.kp_eproc.e_ppid == grand, getppid() == parent
     else { throw Failure("Unexpected caller") }
+    if path == "/usr/bin/ssh-keygen",
+      ProcessInfo.processInfo.environment["SKA_IMPORT_PASSPHRASE"] == "1"
+    {
+      return try GPGPinentry.request(waitForSocket: true)
+    }
+    guard let name = ProcessInfo.processInfo.environment["SKA_NAMED"] else {
+      throw Failure("Unexpected caller")
+    }
     if path == "/usr/bin/ssh-add" && ProcessInfo.processInfo.environment["SKA_FILE_APPROVAL"] == "1"
     {
       return try GPGPinentry.request()
@@ -92,7 +95,8 @@ enum NamedSSH {
       path == "/usr/bin/ssh-keygen"
       ? PromptLanguage.current.text(
         "protect the new SSH key", "保护新 SSH 密钥", "保護新的 SSH 金鑰", "新しい SSH 鍵を保護", "새 SSH 키 보호")
-      : TouchIDPrompt.legacySSH.reason()
+      : PromptLanguage.current.text(
+        "unlock the SSH key", "解锁 SSH 密钥", "解鎖 SSH 金鑰", "SSH 鍵を解除", "SSH 키 잠금 해제")
     var prompt = reason + " · " + name
     if path == "/usr/bin/ssh-keygen",
       let destination = ProcessInfo.processInfo.environment["SKA_EXPORT_DESTINATION"]
@@ -118,21 +122,9 @@ enum NamedSSH {
     try SSHAgent.encrypted(file)
     return try SSHImport.withFile(file, requireOpenSSH: false) { bytes in
       let result = try PrivateAgent.withKey(
-        bytes, wipeAfterWrite: true, local: true, named: id.name, body)
+        bytes, wipeAfterWrite: true, named: id.name, body)
       try PolicyStore.check(rules)
       return result
-    }
-  }
-  static func socket(_ name: String) -> String {
-    let tag = SHA256.hash(data: Data(name.utf8)).prefix(8).map { String(format: "%02x", $0) }
-      .joined()
-    return vault.appendingPathComponent("n-" + tag + ".sock").path
-  }
-  static func serve(_ name: String, at destination: String? = nil) throws {
-    let id = try read(name)
-    let path = destination ?? socket(name)
-    try lock("named-" + name) {
-      try FileSigningPool.serve(id, local: false, path: path)
     }
   }
 }

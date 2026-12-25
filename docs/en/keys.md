@@ -6,7 +6,7 @@ Use the sidebar to filter by key type, or use the toolbar search field to find a
 
 | Key type | Typical use | How it's stored |
 | --- | --- | --- |
-| **OpenSSH** | Server login and Git commit signing | Encrypted OpenSSH files or sealed Keychain entries. FIDO keys require a compatible external security key and provider. |
+| **OpenSSH** | Server login and Git commit signing | Software private keys are sealed in Apple Keychain with Secure Enclave **ML-KEM-1024 + AES-256-GCM**. FIDO keys require a compatible external security key and provider. |
 | **GnuPG** | OpenPGP certification, signing, authentication, and encryption | Software keys in a dedicated keyring whose unlock secret is bound to this Mac. |
 | **Secure Enclave** | Hardware SSH auth (P-256), file signing, key agreement, and encapsulation | Only a device-bound handle and public key live on disk; the private key never leaves hardware. |
 
@@ -36,7 +36,7 @@ P-256 key agreement and ML-KEM keys offer **Check Key Pair** instead of file sig
   - **OpenSSH:** Choose an owner-only (`0600`) OpenSSH or PEM private key file (PKCS#1, SEC1 EC, PKCS#8, including Ed25519 PKCS#8), enter its passphrase if encrypted, and confirm its name. Active SSH services pick it up automatically without restarting.
   - **GnuPG:** Choose an owner-only (`0600`) `.asc` or `.gpg` OpenPGP private key file (with its passphrase if encrypted); SecureKeyAgent re-protects it under your Mac's Secure Enclave passphrase. Original files are always left untouched.
 - **Encrypted backup:** Use **Backup and Restore** in the toolbar to back up a single software key or your entire library. See [Backup and Restore](backup.md).
-- **Export plaintext private key:** Available only for supported software SSH keys. Choose **OpenSSH**, classic **PEM** (RSA / ECDSA), or **PKCS#8** PEM (RSA / ECDSA / Ed25519), type `EXPORT PLAINTEXT`, and complete a separate macOS approval. Anyone who gets that file can use the key with no password and no approval from your Mac. *(When creating a new RSA or ECDSA key, you can also choose OpenSSH, PEM, or PKCS#8 directly in the New Key dialog.)*
+- **Export plaintext private key:** Available only for supported software SSH keys. Choose **OpenSSH**, classic **PEM** (RSA / ECDSA), or **PKCS#8** PEM (RSA / ECDSA / Ed25519), type `EXPORT PLAINTEXT`, and complete a separate macOS approval. Anyone who gets that file can use the key with no password and no approval from your Mac.
 - **Delete a key:** No need to stop the SSH service first — active SSH agents drop deleted identities automatically. Review the fingerprint, type its last 8 characters, and authenticate. Deleting an OpenPGP primary key also removes all of its listed subkeys; deleting a single subkey leaves the primary intact. Remember that local deletion never revokes a public key on remote servers and can permanently lock you out of encrypted data.
 
 ## OpenPGP revocation and renewal
@@ -61,5 +61,5 @@ When it's time to replace an older key, select it and choose **Rotate Key…** (
 
 1. **Choose or create a replacement.** Pick an existing compatible key or create a fresh one right from the wizard. SecureKeyAgent checks fingerprints, roles, status, and expiration automatically. Replacement OpenPGP subkeys must belong to the same primary key; when rotating a primary certificate, make sure the replacement already has all needed subkey roles.
 2. **Test locally.** Click **Check locally** to run a real signing/verification or encryption/decryption check (or a key-pair check for Secure Enclave keys). For certification-only or authentication-only OpenPGP keys, the wizard performs a metadata check and labels it clearly.
-3. **Deploy and verify remotely.** Export the new public key, add it everywhere you use the old one, and test a brand-new connection or operation. Note that the wizard doesn't read `~/.ssh/known_hosts` or probe remote servers (host keys can't prove which client key a server accepts), and creating a new SSH key doesn't switch the running SSH service automatically.
+3. **Deploy and verify remotely.** Export the new public key, add it everywhere you use the old one, and test a brand-new connection or operation. Note that the wizard doesn't read `~/.ssh/known_hosts` or probe remote servers (host keys can't prove which client key a server accepts); new SSH keys are picked up automatically by the unified SSH service.
 4. **Retire the old key.** Once everything works with the new key, type `RETIRE <last 8 characters>` and approve setting the old SSH or Secure Enclave key to **L3 (Blocked)** locally. Remove the old public key from remote servers separately. For OpenPGP keys, the wizard hands off to the dedicated revocation flow. Closing the wizard at any point keeps any keys you generated.

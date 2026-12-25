@@ -32,7 +32,7 @@ Download the latest disk image from [GitHub Releases](https://github.com/padhial
 1. Open `SecureKeyAgent-1.3.4-macOS-arm64.dmg` and drag **SecureKeyAgent** into **Applications**, then eject the disk image.
 2. Launch the app and click **Open Library**. If macOS asks for Keychain access, double-check that the request comes from the bundled helper before allowing it.
 3. Click **New Key** (`⌘N`) to create your first identity — or, if you already have a backup from this Mac, [restore it first](docs/en/backup.md) while the library is still empty.
-4. Open **Background Services** in the sidebar to turn on SSH or GPG whenever you're ready.
+4. Open **Settings (`⌘,`) → Services** to turn on SSH or GPG whenever you're ready, and use **Settings → Shell** to configure your terminal environment.
 
 > [!NOTE]
 > SecureKeyAgent bundles its own copy of GnuPG and uses the OpenSSH tools built into macOS. Because the published DMG is currently ad hoc signed and not notarized by Apple, macOS Gatekeeper may block it on first launch — verify the release source and checksum before opening it.

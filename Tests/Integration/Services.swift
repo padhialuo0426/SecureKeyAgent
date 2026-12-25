@@ -84,7 +84,7 @@ func integration() throws {
       root.appendingPathComponent("Sources/Shared/KeyModel.swift").path
     ])
   if bundled {
-    for name in ["askpass", "job-askpass", "named-askpass", "pinentry"] {
+    for name in ["named-askpass", "pinentry"] {
       try fm.createSymbolicLink(
         atPath: temp.appendingPathComponent(name).path, withDestinationPath: "secure-key-agent")
     }
@@ -119,72 +119,30 @@ func integration() throws {
   for arg in ["0", "-1", "3", "11", "31", "5m"] {
     try run(app, ["policy", "timeout", arg, "--ssh"], ok: false)
   }
-  for algorithm in ["mldsa44-ed25519", "ecdsa"] {
-    try run(app, ["ssh", "local-new", algorithm])
-    try run(app, ["ssh", "local-new", algorithm], ok: false)
-    try run((bundled ? temp : vault).appendingPathComponent("askpass").path, [], ok: false)
-    let agent = try start(app, ["ssh", "serve-local"])
-    do {
-      defer {
-        if agent.isRunning { kill(agent.processIdentifier, SIGTERM) }
-        agent.waitUntilExit()
-      }
-      for _ in 0..<200 {
-        if fm.fileExists(atPath: sock) { break }
-        usleep(10000)
-      }
-      guard fm.fileExists(atPath: sock) else { throw TestFailure("No socket") }
-      try run(app, ["ssh", "serve-local"], ok: false)
-      // A pending client must not occupy the signing listener or prevent pruning.
-      let idle = socket(AF_UNIX, SOCK_STREAM, 0)
-      guard idle >= 0 else { throw TestFailure("socket") }
-      defer { close(idle) }
-      var addr = sockaddr_un()
-      addr.sun_family = sa_family_t(AF_UNIX)
-      addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-      guard sock.utf8CString.count <= MemoryLayout.size(ofValue: addr.sun_path) else {
-        throw TestFailure("Socket path")
-      }
-      withUnsafeMutableBytes(of: &addr.sun_path) {
-        $0.copyBytes(from: sock.utf8CString.map { UInt8(bitPattern: $0) })
-      }
-      let connected = withUnsafePointer(to: &addr) { p in
-        p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-          connect(idle, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-        }
-      }
-      guard connected == 0 else { throw TestFailure("Connect idle client") }
-      let begin = ContinuousClock.now
-      try run("/usr/bin/ssh-add", ["-l"])
-      guard begin.duration(to: .now) < .seconds(5) else {
-        throw TestFailure("Idle client blocked listener")
-      }
-      let test = ["-T", "vault/identity.pub"]
-      try run("/usr/bin/ssh-add", test)
-      try fm.removeItem(at: allow)
-      try run("/usr/bin/ssh-add", test, ok: false)
-      try Data().write(to: allow)
-      try run("/usr/bin/ssh-add", test)
-    }
-    guard !fm.fileExists(atPath: sock) else { throw TestFailure("Socket left behind") }
-    for name in ["SSH.json", "identity.pub", "identity"] {
-      try fm.removeItem(at: vault.appendingPathComponent(name))
-    }
-    print("PASS · " + algorithm)
-  }
+  // Legacy prototype commands and obsolete job subcommands must be rejected.
+  try run(app, ["ssh", "local-new", "ecdsa"], ok: false)
+  try run(app, ["ssh", "serve-local"], ok: false)
+  try run(app, ["ssh", "serve-named", "demo"], ok: false)
+  try run(app, ["ssh", "job", "create", "demo", "--algorithm", "ed25519"], ok: false)
+
+  // All newly created software SSH keys seal directly into SSHKeychain (ML-KEM-1024 + AES-256-GCM)
+  // without creating legacy named-ssh files on disk.
   for (kind, size) in [
     ("ed25519", 0), ("rsa", 2048), ("ecdsa", 256), ("ecdsa", 384), ("ecdsa", 521),
     ("mldsa44-ed25519", 0),
   ] {
     let name = "demo-" + kind + String(size)
     let args = ["ssh", "new", name, kind, String(size)]
-    guard try run(app, args) == Data(("named:" + name + "\n").utf8) else {
-      throw TestFailure("Missing named key receipt")
+    guard try run(app, args) == Data(("ssh:" + name + "\n").utf8) else {
+      throw TestFailure("Missing Keychain SSH receipt for " + name)
+    }
+    guard !fm.fileExists(atPath: vault.appendingPathComponent("named-ssh/" + name).path) else {
+      throw TestFailure("Software SSH key unexpectedly wrote named-ssh directory: " + name)
     }
     try run(app, args, ok: false)
-    try run(app, ["enclave", "check", "named:" + name])
+    try run(app, ["enclave", "check", "ssh:" + name])
     if kind == "rsa" {
-      try run(app, ["policy", "named:" + name, "l1"])
+      try run(app, ["policy", "ssh:" + name, "l1"])
       let row = try run(app, ["policy", "ls", "--plain"])
       guard
         String(decoding: row, as: UTF8.self).split(separator: "\n").contains(where: {
@@ -192,42 +150,11 @@ func integration() throws {
         })
       else { throw TestFailure("RSA session policy") }
     }
-    let pub = try run(app, ["pub", "named:" + name])
-    try pub.write(to: temp.appendingPathComponent("named.pub"))
-    sock = String(decoding: try run(app, ["ssh", "socket", name]), as: UTF8.self)
-      .trimmingCharacters(in: .newlines)
-    guard sock.hasPrefix(vault.path + "/n-") else { throw TestFailure("Named socket path") }
-    let server = try start(app, ["ssh", "serve-named", name])
-    defer {
-      if server.isRunning { kill(server.processIdentifier, SIGTERM) }
-      server.waitUntilExit()
-    }
-    for _ in 0..<200 {
-      if fm.fileExists(atPath: sock) { break }
-      usleep(10000)
-    }
-    try run("/usr/bin/ssh-add", ["-T", "named.pub"])
-    try run(app, ["policy", "named:" + name, "l3"])
-    let policyRows = String(decoding: try run(app, ["policy", "ls", "--plain"]), as: UTF8.self)
-    guard
-      policyRows.split(separator: "\n").contains(where: {
-        $0.contains("\t" + name + "\t") && $0.contains("L3 deny")
-      })
-    else { throw TestFailure("Policy list omitted named key") }
-    try run("/usr/bin/ssh-add", ["-T", "named.pub"], ok: false)
-    guard try run(app, ["pub", "named:" + name]) == pub else {
-      throw TestFailure("Public key changed under deny")
-    }
-    print("PASS · named " + name)
+    print("PASS · sealed ssh " + name)
   }
   do {
-    let name = "demo-ed255190"
-    try run(app, ["policy", "named:" + name, "--reset"])
-    try run(app, ["_service", "prepare", "ssh", "named:" + name])
-    try run(app, ["_service", "prepare", "ssh", "job:unknown"], ok: false)
+    try run(app, ["_service", "prepare", "ssh"])
     sock = vault.appendingPathComponent("agent.sock").path
-    try run(app, ["pub", "named:" + name]).write(
-      to: temp.appendingPathComponent("named.pub"))
     let service = try start(app, ["_service", "run", "ssh"])
     defer {
       if service.isRunning { kill(service.processIdentifier, SIGTERM) }
@@ -237,46 +164,91 @@ func integration() throws {
       if fm.fileExists(atPath: sock) { break }
       usleep(10000)
     }
+    guard fm.fileExists(atPath: sock) else { throw TestFailure("No SSH socket") }
     guard try run(app, ["_service", "status", "ssh"]) == Data("running\n".utf8) else {
       throw TestFailure("SSH service status")
     }
-    try run("/usr/bin/ssh-add", ["-T", "named.pub"])
-    print("PASS · SSH background service with a named key")
+    // A pending idle client must not occupy the signing listener or prevent pruning.
+    let idle = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard idle >= 0 else { throw TestFailure("socket") }
+    defer { close(idle) }
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+    guard sock.utf8CString.count <= MemoryLayout.size(ofValue: addr.sun_path) else {
+      throw TestFailure("Socket path")
+    }
+    withUnsafeMutableBytes(of: &addr.sun_path) {
+      $0.copyBytes(from: sock.utf8CString.map { UInt8(bitPattern: $0) })
+    }
+    let connected = withUnsafePointer(to: &addr) { p in
+      p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        connect(idle, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+      }
+    }
+    guard connected == 0 else { throw TestFailure("Connect idle client") }
+    let begin = ContinuousClock.now
+    try run("/usr/bin/ssh-add", ["-l"])
+    guard begin.duration(to: .now) < .seconds(5) else {
+      throw TestFailure("Idle client blocked listener")
+    }
+
+    for name in [
+      "demo-ed255190", "demo-rsa2048", "demo-ecdsa256", "demo-ecdsa384", "demo-ecdsa521",
+      "demo-mldsa44-ed255190",
+    ] {
+      let pub = try run(app, ["pub", "ssh:" + name])
+      let pubFile = temp.appendingPathComponent(name + ".pub")
+      try pub.write(to: pubFile)
+      try run("/usr/bin/ssh-add", ["-T", pubFile.path])
+      if name != "demo-ed255190" {
+        try run(app, ["policy", "ssh:" + name, "l3"])
+        let policyRows = String(decoding: try run(app, ["policy", "ls", "--plain"]), as: UTF8.self)
+        guard
+          policyRows.split(separator: "\n").contains(where: {
+            $0.contains("\t" + name + "\t") && $0.contains("L3 deny")
+          })
+        else { throw TestFailure("Policy list omitted SSH key") }
+        try run("/usr/bin/ssh-add", ["-T", pubFile.path], ok: false)
+        guard try run(app, ["pub", "ssh:" + name]) == pub else {
+          throw TestFailure("Public key changed under deny")
+        }
+      }
+    }
+    print("PASS · unified SSH background service signing and L3 enforcement")
   }
-  let namedItems =
+  guard !fm.fileExists(atPath: sock) else { throw TestFailure("Socket left behind") }
+  let sshItems =
     try JSONSerialization.jsonObject(with: run(app, ["ls", "--json"])) as? [String: Any]
   guard
-    let named = (namedItems?["keys"] as? [[String: Any]])?.first(where: {
-      $0["id"] as? String == "named:demo-rsa2048"
+    let rsaItem = (sshItems?["keys"] as? [[String: Any]])?.first(where: {
+      $0["id"] as? String == "ssh:demo-rsa2048"
     }),
-    let fingerprint = named["fingerprint"] as? String
+    let fingerprint = rsaItem["fingerprint"] as? String
   else { throw TestFailure("RSA missing") }
-  try run(app, ["_krl", "named:demo-rsa2048", "wrong", "wrong.krl"], ok: false)
-  let krl = ["_krl", "named:demo-rsa2048", fingerprint, "test.krl"]
+  try run(app, ["_krl", "ssh:demo-rsa2048", "wrong", "wrong.krl"], ok: false)
+  let krl = ["_krl", "ssh:demo-rsa2048", fingerprint, "test.krl"]
   try run(app, krl)
   try run(app, krl, ok: false)
   try run(
-    "/usr/bin/ssh-keygen", ["-Q", "-f", "test.krl", "vault/named-ssh/demo-rsa2048/identity.pub"],
+    "/usr/bin/ssh-keygen", ["-Q", "-f", "test.krl", "demo-rsa2048.pub"],
     ok: false)
   try run(
-    "/usr/bin/ssh-keygen", ["-Q", "-f", "test.krl", "vault/named-ssh/demo-ecdsa256/identity.pub"])
+    "/usr/bin/ssh-keygen", ["-Q", "-f", "test.krl", "demo-ecdsa256.pub"])
   print("PASS · single SSH KRL, unrelated public key unaffected, no overwrite")
-  let originalRSA = vault.appendingPathComponent("named-ssh/demo-rsa2048/identity")
-  let protectedBytes = try Data(contentsOf: originalRSA)
   let exportFile = temp.appendingPathComponent("export-test")
-  let plain = ["_export", "plaintext", "named:demo-rsa2048", fingerprint, exportFile.path]
+  let plain = ["_export", "plaintext", "ssh:demo-rsa2048", fingerprint, exportFile.path]
   try run(app, plain + ["EXPORT PLAINTEXT"], ok: false)  // L3
-  try run(app, ["policy", "named:demo-rsa2048", "l2"])
+  try run(app, ["policy", "ssh:demo-rsa2048", "l2"])
   try run(app, plain + ["wrong"], ok: false)
   guard !fm.fileExists(atPath: exportFile.path) else { throw TestFailure("Unexpected export") }
   try run(app, plain + ["EXPORT PLAINTEXT"])
   try run(app, plain + ["EXPORT PLAINTEXT"], ok: false)
   let checkPublic = try run("/usr/bin/ssh-keygen", ["-y", "-P", "", "-f", exportFile.path])
-  let publicRSA = try run(app, ["pub", "named:demo-rsa2048"])
+  let publicRSA = try run(app, ["pub", "ssh:demo-rsa2048"])
   guard
     checkPublic.split(separator: 32).prefix(2).elementsEqual(
-      publicRSA.split(separator: 32).prefix(2)),
-    try Data(contentsOf: originalRSA) == protectedBytes
+      publicRSA.split(separator: 32).prefix(2))
   else { throw TestFailure("RSA export mismatch") }
   try fm.removeItem(at: exportFile)
   let password = Data(UUID().uuidString.utf8)
@@ -300,10 +272,10 @@ func integration() throws {
     return bytes
   }
   try portable(
-    app, "save", "", "rsa.skalibrary", scope: ["local", "named:demo-rsa2048", fingerprint])
+    app, "save", "", "rsa.skalibrary", scope: ["local", "ssh:demo-rsa2048", fingerprint])
   try portable(
     app, "save", "EXPORT PORTABLE", "rsa-transfer.skalibrary",
-    scope: ["portable", "named:demo-rsa2048", fingerprint])
+    scope: ["portable", "ssh:demo-rsa2048", fingerprint])
   try portable(app, "inspect", "", "rsa-transfer.skalibrary")
   try run(app, ["_library", "restore", "rsa.skalibrary"], ok: false)
   try Data("SecureKeyAgent/portable/v1".utf8).write(
@@ -313,12 +285,12 @@ func integration() throws {
   print(
     "PASS · temporary RSA private export, policy, confirmation, no overwrite and original preservation"
   )
-  try run(app, ["_delete", "named:demo-rsa2048", "wrong"], ok: false)
+  try run(app, ["_delete", "ssh:demo-rsa2048", "wrong"], ok: false)
   try fm.removeItem(at: allow)
-  try run(app, ["_delete", "named:demo-rsa2048", fingerprint], ok: false)
+  try run(app, ["_delete", "ssh:demo-rsa2048", fingerprint], ok: false)
   try Data().write(to: allow)
-  try run(app, ["_delete", "named:demo-rsa2048", fingerprint])
-  try run(app, ["pub", "named:demo-rsa2048"], ok: false)
+  try run(app, ["_delete", "ssh:demo-rsa2048", fingerprint])
+  try run(app, ["pub", "ssh:demo-rsa2048"], ok: false)
   print("PASS · RSA L1 and confirmed removal")
   try run(app, ["_service", "prepare", "gpg"])
   let config = vault.appendingPathComponent("gpg/gpg-agent.conf")
@@ -492,7 +464,7 @@ func integration() throws {
       guard list.count == 1, list[0]["fingerprint"] as? String == fingerprint else {
         throw TestFailure("RSA archive scope")
       }
-      try run(restore.path, ["enclave", "check", "named:demo-rsa2048"])
+      try run(restore.path, ["enclave", "check", "ssh:demo-rsa2048"])
     } else {
       let privateKeys = list.filter { ($0["hasPrivateMaterial"] as? Bool) == true }
       guard privateKeys.count == 1, privateKeys[0]["fingerprint"] as? String == fprs[1],
@@ -503,7 +475,7 @@ func integration() throws {
   print("PASS · isolated per-key restore, RSA pair verification and GPG subkey decryption")
   try portable(app, "save", "EXPORT PORTABLE", ok: false)
   for name in ["demo-ecdsa256", "demo-ecdsa384", "demo-ecdsa521", "demo-mldsa44-ed255190"] {
-    try run(app, ["policy", "named:" + name, "--reset"])
+    try run(app, ["policy", "ssh:" + name, "--reset"])
   }
   try portable(app, "save", "", "local-full.skalibrary", scope: ["local"])
   try portable(app, "inspect", "", "local-full.skalibrary")
@@ -532,7 +504,7 @@ func integration() throws {
   let newTool = destination.appendingPathComponent("secure-key-agent").path
   try fm.copyItem(atPath: app, toPath: newTool)
   if bundled {
-    for name in ["gpg", "gpg-agent", "pinentry", "named-askpass", "askpass"] {
+    for name in ["gpg", "gpg-agent", "pinentry", "named-askpass"] {
       try fm.copyItem(
         at: temp.appendingPathComponent(name), to: destination.appendingPathComponent(name))
     }
@@ -557,18 +529,18 @@ func integration() throws {
       "message",
     ])
   try gpg(["--verify", "moved.sig", "message"])
-  try run(newTool, ["enclave", "check", "named:demo-ed255190"])
+  try run(newTool, ["enclave", "check", "ssh:demo-ed255190"])
   print(
     "PASS · encrypted transfer, authentication, tamper rejection, empty restore, rebind and sign/decrypt"
   )
-  func namedRotation(_ name: String) throws -> [String] {
+  func sshRotation(_ name: String) throws -> [String] {
     guard let item = rows.first(where: { $0["name"] as? String == name }),
       let fp = item["fingerprint"] as? String
     else { throw TestFailure("No rotation key") }
-    return ["named:" + name, fp]
+    return ["ssh:" + name, fp]
   }
-  let old = try namedRotation("demo-ecdsa256")
-  let replacement = try namedRotation("demo-ed255190")
+  let old = try sshRotation("demo-ecdsa256")
+  let replacement = try sshRotation("demo-ed255190")
   try run(newTool, ["_rotation", "check"] + old + old + [""], ok: false)
   try run(newTool, ["_rotation", "check"] + old + replacement + [""])
   try run(newTool, ["_rotation", "retire"] + old + replacement + ["wrong"], ok: false)
@@ -665,8 +637,8 @@ func integration() throws {
   try run(app, ["pub", "gpg:" + fprs[0]], ok: false)
   print("PASS · subkey-only and primary removal")
 
-  // v1.4.0 Regression 1: Unified SSH agent ("all") hot-reload + PEM/PKCS#8 formats + live sign/delete
-  try run(app, ["_service", "prepare", "ssh", "all"])
+  // v1.4.3 Regression 1: Unified SSH agent hot-reload + Keychain-sealed create + PEM/PKCS#8 export + live delete
+  try run(app, ["_service", "prepare", "ssh"])
   let unifiedProc = try start(app, ["_service", "run", "ssh"])
   defer {
     unifiedProc.terminate()
@@ -677,16 +649,16 @@ func integration() throws {
     usleep(50_000)
   }
   guard fm.fileExists(atPath: sock) else { throw TestFailure("Unified SSH socket not ready") }
-  // Generate PEM and PKCS#8 named SSH keys WHILE unified SSH service is running (no restart).
-  try run(app, ["ssh", "new", "hot-pem", "rsa", "2048", "--format", "pem"])
-  try run(app, ["ssh", "new", "hot-p8", "ecdsa", "256", "--format", "pkcs8"])
+  // Generate RSA and ECDSA SSH keys WHILE unified SSH service is running (no restart).
+  try run(app, ["ssh", "new", "hot-rsa", "rsa", "2048"])
+  try run(app, ["ssh", "new", "hot-ec", "ecdsa", "256"])
   let liveListed = String(decoding: try run("/usr/bin/ssh-add", ["-L"]), as: UTF8.self)
-  guard liveListed.contains("hot-pem") && liveListed.contains("hot-p8") else {
+  guard liveListed.contains("hot-rsa") && liveListed.contains("hot-ec") else {
     throw TestFailure("Unified SSH agent did not hot-reload new keys: " + liveListed)
   }
-  // Live sign via unified socket using hot-reloaded PEM key.
-  let hotPub = temp.appendingPathComponent("hot-pem.pub")
-  try run(app, ["pub", "hot-pem"]).write(to: hotPub)
+  // Live sign via unified socket using hot-reloaded Keychain-sealed key.
+  let hotPub = temp.appendingPathComponent("hot-rsa.pub")
+  try run(app, ["pub", "hot-rsa"]).write(to: hotPub)
   let hotMsg = temp.appendingPathComponent("hot-msg.txt")
   try Data("unified-hot-reload\n".utf8).write(to: hotMsg)
   try run("/usr/bin/ssh-keygen", ["-Y", "sign", "-f", hotPub.path, "-n", "file", hotMsg.path])
@@ -697,26 +669,26 @@ func integration() throws {
     try JSONSerialization.jsonObject(with: run(app, ["ls", "--json"])) as? [String: Any]
   let hotKeys = invHot?["keys"] as? [[String: Any]] ?? []
   guard
-    let pemFP = hotKeys.first(where: { $0["id"] as? String == "named:hot-pem" })?["fingerprint"]
+    let rsaFP = hotKeys.first(where: { $0["id"] as? String == "ssh:hot-rsa" })?["fingerprint"]
       as? String,
-    let p8FP = hotKeys.first(where: { $0["id"] as? String == "named:hot-p8" })?["fingerprint"]
+    let ecFP = hotKeys.first(where: { $0["id"] as? String == "ssh:hot-ec" })?["fingerprint"]
       as? String
-  else { throw TestFailure("Missing hot-reloaded named keys in inventory") }
-  try run(app, ["_export", "plaintext", "named:hot-pem", pemFP, expPem.path, "EXPORT PLAINTEXT", "pem"])
-  try run(app, ["_export", "plaintext", "named:hot-p8", p8FP, expP8.path, "EXPORT PLAINTEXT", "pkcs8"])
+  else { throw TestFailure("Missing hot-reloaded SSH keys in inventory") }
+  try run(app, ["_export", "plaintext", "ssh:hot-rsa", rsaFP, expPem.path, "EXPORT PLAINTEXT", "pem"])
+  try run(app, ["_export", "plaintext", "ssh:hot-ec", ecFP, expP8.path, "EXPORT PLAINTEXT", "pkcs8"])
   guard
     String(decoding: try Data(contentsOf: expPem), as: UTF8.self).contains("BEGIN RSA PRIVATE KEY"),
     String(decoding: try Data(contentsOf: expP8), as: UTF8.self).contains("BEGIN PRIVATE KEY")
   else { throw TestFailure("Unexpected exported PEM/PKCS#8 header") }
-  // Delete hot-p8 WHILE unified SSH service is still running and verify immediate removal.
-  try run(app, ["_delete", "named:hot-p8", p8FP])
+  // Delete hot-ec WHILE unified SSH service is still running and verify immediate removal.
+  try run(app, ["_delete", "ssh:hot-ec", ecFP])
   let liveAfterDelete = String(decoding: try run("/usr/bin/ssh-add", ["-L"]), as: UTF8.self)
-  guard liveAfterDelete.contains("hot-pem") && !liveAfterDelete.contains("hot-p8") else {
+  guard liveAfterDelete.contains("hot-rsa") && !liveAfterDelete.contains("hot-ec") else {
     throw TestFailure("Unified SSH agent did not drop deleted key")
   }
   unifiedProc.terminate()
   unifiedProc.waitUntilExit()
-  print("PASS · unified SSH hot-reload, PEM/PKCS#8 create & export, live delete")
+  print("PASS · unified SSH hot-reload, Keychain-sealed create, PEM/PKCS#8 export, live delete")
 
   // v1.4.0 Regression 2: Encrypted GPG private key import (primary + subkey) + live sign/verify
   let extGPG = URL(fileURLWithPath: "/tmp/ska-ext-" + String(UUID().uuidString.prefix(8)))

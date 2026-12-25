@@ -24,51 +24,6 @@ enum SSHAgent {
       throw Failure("Refusing unprotected or unsupported SSH identity")
     }
   }
-  static func generate(_ kind: String) throws {
-    try require(["ecdsa", "mldsa44-ed25519"].contains(kind), "Unsupported SSH algorithm")
-    try secureDirectory(vault)
-    try PolicyStore.load().permit("local/identity")
-    try lock("ssh") {
-      try require(
-        !fm.fileExists(atPath: identity.path) && !fm.fileExists(atPath: sshPublic.path),
-        "Identity already exists")
-      _ = try helper("askpass")
-      try Passphrase.ssh.initialize()
-      let staging = vault.appendingPathComponent(UUID().uuidString)
-      try secureDirectory(staging)
-      defer { try? fm.removeItem(at: staging) }
-      let key = staging.appendingPathComponent("key")
-      let bits = kind == "ecdsa" ? ["-b", "521"] : []
-      try run("/usr/bin/ssh-keygen", ["-q", "-t", kind] + bits + ["-f", key.path])
-      try encrypted(key)
-      try fm.moveItem(at: key, to: identity)
-      do { try fm.moveItem(at: key.appendingPathExtension("pub"), to: sshPublic) } catch {
-        try? fm.removeItem(at: identity)
-        throw error
-      }
-      out(sshPublic.path)
-    }
-  }
-  static func localIdentity() throws -> SSHIdentity {
-    let fields = try String(contentsOf: sshPublic, encoding: .utf8).split(whereSeparator: {
-      $0.isWhitespace
-    })
-    guard fields.count >= 2, let pub = Data(base64Encoded: String(fields[1])),
-      ["ecdsa-sha2-nistp521", "ssh-mldsa44-ed25519"].contains(fields[0]),
-      pub.starts(with: SSHFrame.field(Data(fields[0].utf8)))
-    else { throw Failure("Invalid public key") }
-    return SSHIdentity(name: "identity", algorithm: String(fields[0]), blob: pub)
-  }
-  static func serve(waitLock: Double = 0) throws {
-    try secureDirectory(vault)
-    try regular(Passphrase.ssh.file)
-    try encrypted(identity)
-    _ = try helper("askpass")
-    let id = try localIdentity()
-    try lock("ssh-daemon", wait: waitLock) {
-      try FileSigningPool.serve(id, local: true, path: authSocket)
-    }
-  }
   static func listen(
     path authSocket: String = authSocket, prune: () -> Void = {},
     _ respond: @escaping @Sendable (Data, SigningPeer?) throws -> Data

@@ -54,10 +54,10 @@ enum OwnerAuthentication {
       let id = try SSHKeychain.read(name)
       out("SSH \(name): \(id.wrapped.description)")
     }
-    for pass in [Passphrase.ssh, .gpg] where fm.fileExists(atPath: pass.file.path) {
-      try regular(pass.file)
-      let box = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: pass.file))
-      out("Local \(pass.rawValue): \(box.description)")
+    if fm.fileExists(atPath: Passphrase.gpg.file.path) {
+      try regular(Passphrase.gpg.file)
+      let box = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: Passphrase.gpg.file))
+      out("Local GPG: \(box.description)")
     }
   }
 }

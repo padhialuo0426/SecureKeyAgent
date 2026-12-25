@@ -3,13 +3,16 @@ import KeyModel
 import SwiftUI
 
 struct AboutCommands: Commands {
+  let settingsNav: SettingsNavigation
   @Environment(\.openWindow) private var openWindow
+  @Environment(\.openSettings) private var openSettings
   var body: some Commands {
     CommandGroup(replacing: .appInfo) {
       Button(AboutView.title) { openWindow(id: "about") }
       if ManagerBuild.production {
-        Button(UpdateView.check) {
-          openWindow(id: "updates")
+        Button(AboutView.checkForUpdatesTitle) {
+          settingsNav.open(.updates)
+          openSettings()
           Task { await UpdateCenter.shared.check(manual: true) }
         }
       }
@@ -48,9 +51,17 @@ struct AboutView: View {
       "About SecureKeyAgent", "关于 SecureKeyAgent", "關於 SecureKeyAgent",
       "SecureKeyAgent について", "SecureKeyAgent 정보")
   }
+  static var checkForUpdatesTitle: String {
+    tr("Check for Updates…", "检查更新…", "檢查更新…", "アップデートを確認…", "업데이트 확인…")
+  }
   static let repository = GitHubRelease.website
-  @Environment(\.openWindow) private var openWindow
+  let settingsNav: SettingsNavigation
+  @Environment(\.openSettings) private var openSettings
   @ViewState private var showingLicense = false
+
+  init(settingsNav: SettingsNavigation = SettingsNavigation()) {
+    self.settingsNav = settingsNav
+  }
   static let release =
     Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev"
   private var version: String {
@@ -73,8 +84,9 @@ struct AboutView: View {
       )
       .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
       if ManagerBuild.production {
-        Button(UpdateView.check, systemImage: "arrow.down.circle") {
-          openWindow(id: "updates")
+        Button(Self.checkForUpdatesTitle, systemImage: "arrow.down.circle") {
+          settingsNav.open(.updates)
+          openSettings()
           Task { await UpdateCenter.shared.check(manual: true) }
         }.buttonStyle(.bordered)
       }

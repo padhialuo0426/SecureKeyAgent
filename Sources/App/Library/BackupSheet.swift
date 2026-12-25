@@ -129,12 +129,12 @@ struct BackupSheet: View {
     {
       return tr("No eligible entries.", "当前范围没有可备份的密钥。", "沒有可備份的金鑰。", "対象なし。", "대상 키가 없습니다.")
     }
-    if scope.contains(where: { $0.level == "deny" || $0.protection == "job" })
+    if scope.contains(where: { $0.level == "deny" })
       || store.inventory?.warnings.isEmpty == false
     {
       return tr(
-        "Review blocked keys, jobs and library warnings.", "请检查所选范围内的 L3 密钥、自动化任务和密钥库警告。",
-        "請檢查 L3、工作及警告。", "鍵と警告を確認してください。", "차단된 키와 경고를 확인하세요.")
+        "Review blocked keys and library warnings.", "请检查所选范围内的 L3 密钥和密钥库警告。",
+        "請檢查 L3 與金鑰庫警告。", "拒否中の鍵と警告を確認してください。", "차단된 키와 경고를 확인하세요.")
     }
     return nil
   }

@@ -59,8 +59,6 @@ func checkManagerLocation(_ command: String?) throws {
 }
 let gpgHome = vault.appendingPathComponent("gpg")
 let authSocket = vault.appendingPathComponent("agent.sock").path
-let identity = vault.appendingPathComponent("identity")
-let sshPublic = identity.appendingPathExtension("pub")
 #if INTEGRATION_FIXTURE && BUNDLED_GPG_TEST
   let bundledTools: URL? = executable.deletingLastPathComponent()
 #else
@@ -71,8 +69,6 @@ let childEnv = [
   "PATH": ManagerBuild.production ? "/usr/bin:/bin" : "/usr/bin:/bin:/opt/homebrew/bin",
   "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8",
   "GNUPGHOME": gpgHome.path,
-  "SSH_ASKPASS": (bundledTools ?? vault).appendingPathComponent("askpass").path,
-  "SSH_ASKPASS_REQUIRE": "force",
 ]
 
 func secureDirectory(_ url: URL) throws {

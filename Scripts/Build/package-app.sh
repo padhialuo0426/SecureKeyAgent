@@ -44,7 +44,7 @@ if [ "$2" = manager ]; then
     install -m 644 "$file" "$agents/"
   done
   minimum=$(python3 Scripts/Build/bundle-gnupg.py "$app/Contents" "$1")
-  for role in named-askpass askpass job-askpass pinentry; do
+  for role in named-askpass pinentry; do
     ln -sfn "$helper" "$app/Contents/Helpers/$role"
   done
 fi
@@ -56,8 +56,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>KeyManager</string>
 <key>CFBundleName</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$identifier</string>
-<key>CFBundleVersion</key><string>19</string>
-<key>CFBundleShortVersionString</key><string>1.4.2</string>
+<key>CFBundleVersion</key><string>20</string>
+<key>CFBundleShortVersionString</key><string>1.4.3</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Keys</string>
 <key>CFBundleIconName</key><string>Keys</string>

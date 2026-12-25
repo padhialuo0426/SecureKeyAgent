@@ -16,6 +16,9 @@ import Testing
   }
   #expect(Catalog.gpg.filter { $0.pq && !$0.ietf }.count == 18)
   #expect(Catalog.gpg.filter(\.pq).allSatisfy { $0.roles == ["encr"] })
+  #expect(!Catalog.gpg.contains { ["dsa", "elg"].contains($0.id) })
+  #expect(ManagedGPG.strongCryptoArgs.contains("AES256"))
+  #expect(ManagedGPG.strongCryptoArgs.contains("SHA512"))
   #expect(Catalog.ssh.filter(\.external).count == 2)
   #expect(Catalog.enclave.count == 6)
   #expect(Completion.options(["enclave", "new", "test"]) == Catalog.enclave.map(\.id))
@@ -82,6 +85,7 @@ import Testing
   }
   for name in [
     "policy-v1", "ssh-timeout.json", "gpg-timeout.json", "manager-ssh-source", "pinentry",
+    "identity", "identity.pub", "SSH.json", "signing.se", "signing.pub",
     "jobs/test/envelope", "gpg/gpg-agent.conf", "gpg/S.gpg-agent", "gpg/random_seed",
     "named-ssh/../identity", "/identity", "gpg/private-keys-v1.d/bad.key",
   ] {

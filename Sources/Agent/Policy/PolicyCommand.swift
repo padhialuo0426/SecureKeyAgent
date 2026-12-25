@@ -231,26 +231,18 @@ enum PolicyCommand {
           }, "No local GPG private key")
         protectedKey = try .gpg(k)
       }
-    case "named", "local":
-      if kind == "local" { try require(name == "identity", "Unknown local identity") }
-      let id = try kind == "named" ? NamedSSH.read(name) : SSHAgent.localIdentity()
-      target = kind == "named" ? "named/" + id.fingerprint : "local/identity"
-      selector = kind + ":" + name
+    case "named":
+      let id = try NamedSSH.read(name)
+      target = "named/" + id.fingerprint
+      selector = "named:" + name
       display = name + " " + id.fingerprint
       fingerprint = id.fingerprint
-      if level == .auto { protectedKey = try .ssh(id, local: kind == "local") }
+      if level == .auto { protectedKey = try .namedSSH(id) }
     case "enclave":
       try require(
         reset || level == .always || level == .deny,
         "This Secure Enclave key requires user presence (use l2 or l3)")
       target = try EnclaveKey.read(name).target
-    case "job":
-      try require(level == .deny || level == .auto, "Job policies accept only l0 (auto) or l3 (deny)")
-      return try AutomationJob.update(name, enable: level == .auto, desktop: desktop)
-    case "native" where name == "signing":
-      try require(
-        reset || level == .always || level == .deny, "Standalone signing keys accept only l2 or l3")
-      target = kind + "/" + name
     default:
       throw Failure("Unknown policy target")
     }

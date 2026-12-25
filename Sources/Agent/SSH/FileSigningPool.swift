@@ -3,24 +3,22 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// One file identity per listener. Retain only owner authentication contexts,
+/// One named file identity per pool. Retain only owner authentication contexts,
 /// scoped by the actual controlling terminal, never a loaded key or its passphrase.
 final class FileSigningPool: @unchecked Sendable {
   let grants: TemporaryGrants
   private let id: SSHIdentity
-  private let local: Bool
   private let mutex = NSLock()
   private var sessions = [TerminalSession: SigningAuthorization]()
 
-  init(id: SSHIdentity, local: Bool, grants: TemporaryGrants = TemporaryGrants(gpg: false)) {
+  init(id: SSHIdentity, grants: TemporaryGrants = TemporaryGrants(gpg: false)) {
     self.id = id
-    self.local = local
     self.grants = grants
   }
   func sessionSummary() -> LiveSessions {
     prune()
     let entries = mutex.withLock { sessions.values.compactMap { $0.deadline.summary("sign") } }
-    return [local ? "local/identity" : id.namedTarget: entries]
+    return [id.namedTarget: entries]
   }
   func prune() {
     grants.prune()
@@ -33,28 +31,9 @@ final class FileSigningPool: @unchecked Sendable {
     }
   }
 
-  static func serve(_ id: SSHIdentity, local: Bool, path: String) throws {
-    let pool = FileSigningPool(id: id, local: local)
-    let control =
-      path == authSocket
-      ? try pool.grants.listen(
-        file: id, local: local, sessions: { [weak pool] in pool?.sessionSummary() ?? [:] }) : nil
-    defer {
-      if let control {
-        withExtendedLifetime(control) {}
-        unlink(TemporaryGrants.path(false))
-      }
-    }
-    try SSHAgent.listen(path: path, prune: pool.prune) { request, peer in
-      try SSHFrame.route(request, keys: [id]) { key, packet in
-        try ActivityLog.track(.sshSign, key: key.fingerprint) { try pool.sign(packet, peer: peer) }
-      }
-    }
-  }
-
   func sign(_ packet: Data, peer: SigningPeer?) throws -> Data {
     let rules = try PolicyStore.load()
-    let key = try ProtectedIdentity.ssh(id, local: local)
+    let key = try ProtectedIdentity.namedSSH(id)
     try rules.permit(key.target)
     let level = rules.effective(key.target)
     func perform(_ authorization: SigningAuthorization?, session: TerminalSession? = nil) throws
@@ -64,16 +43,15 @@ final class FileSigningPool: @unchecked Sendable {
         try PolicyStore.check(rules)
         if let session { try require(peer?.session == session, "Terminal changed") }
         try authorization?.check()
-        let actual = try local ? SSHAgent.localIdentity() : NamedSSH.read(id.name)
+        let actual = try NamedSSH.read(id.name)
         try require(actual == id, "Identity changed")
       }
       try check()
-      let file =
-        try local ? identity : NamedSSH.directory(id.name).appendingPathComponent("identity")
+      let file = try NamedSSH.directory(id.name).appendingPathComponent("identity")
       try SSHAgent.encrypted(file)
       let reply: Data = try SSHImport.withFile(file, requireOpenSSH: false) { bytes in
         try PrivateAgent.withKey(
-          bytes, wipeAfterWrite: true, local: true, named: local ? nil : id.name,
+          bytes, wipeAfterWrite: true, named: id.name,
           approve: { [self] fd, validate in
             try check()
             let raw: SymmetricKey
@@ -87,9 +65,8 @@ final class FileSigningPool: @unchecked Sendable {
                 reason: TouchIDPrompt.ssh(id.name, id.fingerprint).reason(),
                 binding: key.domain, approval: authorization)
             }
-            let info = local ? Data("TouchBridge/1/SSH".utf8) : key.domain
             let value = HKDF<SHA256>.deriveKey(
-              inputKeyMaterial: raw, info: info, outputByteCount: 32)
+              inputKeyMaterial: raw, info: key.domain, outputByteCount: 32)
             try Passphrase.ssh.emitJob(value, to: fd) {
               try validate()
               try check()

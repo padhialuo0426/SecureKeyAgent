@@ -20,11 +20,7 @@ struct ProtectedIdentity {
       Data(("SecureKeyAgent/auto/v1/" + target + "/" + grips.joined(separator: "+")).utf8)
       + Data(SHA256.hash(data: data))
   }
-  static func ssh(_ id: SSHIdentity, local: Bool) throws -> Self {
-    if local {
-      return try Self(
-        target: "local/identity", file: Passphrase.ssh.file, domain: Passphrase.ssh.binding)
-    }
+  static func namedSSH(_ id: SSHIdentity) throws -> Self {
     return try Self(
       target: "named/" + id.fingerprint,
       file: NamedSSH.directory(id.name).appendingPathComponent("envelope"),

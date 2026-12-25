@@ -161,7 +161,7 @@ enum CertificateManagement {
       "--no-auto-check-trustdb", "--no-default-keyring", "--keyring",
       dir.appendingPathComponent("pubring.kbx").path,
       "--trustdb-name", dir.appendingPathComponent("trustdb.gpg").path,
-    ]
+    ] + ManagedGPG.strongCryptoArgs
     if ManagedGPG.supportsIETF { args.append("--allow-9980") }
     if request.operation == .expire {
       args += ["--quick-set-expire", request.primary, request.value]

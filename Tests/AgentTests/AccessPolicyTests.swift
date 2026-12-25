@@ -9,8 +9,7 @@ import Testing
   #expect(rules.standard == .session && rules.sshMinutes == 10 && rules.gpgMinutes == 10)
   #expect(AccessLevel.allCases.map(\.rawValue) == ["auto", "session", "always", "deny"])
   #expect(AccessLevel(rawValue: "automatic") == nil)
-  #expect(rules.effective("native/signing") == .always)
-  #expect(rules.effective("job/test") == .deny)
+  #expect(rules.effective("enclave/test") == .always)
   rules.standard = .auto
   #expect(throws: Failure.self) { try rules.validate() }
   rules.standard = .deny
@@ -110,22 +109,21 @@ import Testing
 }
 
 @Test func fileIdentityKeepsExistingDefaultsUntilOptIn() throws {
-  for target in ["named/abc", "local/identity"] {
-    var rules = AccessPolicy()
-    #expect(rules.effective(target) == .always)
-    let initial = rules
-    rules.rules[target] = KeyRule(level: .session, label: "test")
-    #expect(rules.requiresConfirmation(from: initial))
-    #expect(rules.effective(target) == .session)
-    rules.rules[target] = KeyRule(level: .auto, label: "test")
-    #expect(throws: Failure.self) { try rules.validate() }
-    rules.rules[target]?.signingEnvelope = Envelope(
-      key: Data([1]), ct: Data([2]), sealedSecret: Data([3]))
-    try rules.validate()
-    #expect(rules.effective(target) == .auto)
-    rules.retireCapability(target)
-    #expect(rules.effective(target) == .always)
-  }
+  let target = "named/abc"
+  var rules = AccessPolicy()
+  #expect(rules.effective(target) == .always)
+  let initial = rules
+  rules.rules[target] = KeyRule(level: .session, label: "test")
+  #expect(rules.requiresConfirmation(from: initial))
+  #expect(rules.effective(target) == .session)
+  rules.rules[target] = KeyRule(level: .auto, label: "test")
+  #expect(throws: Failure.self) { try rules.validate() }
+  rules.rules[target]?.signingEnvelope = Envelope(
+    key: Data([1]), ct: Data([2]), sealedSecret: Data([3]))
+  try rules.validate()
+  #expect(rules.effective(target) == .auto)
+  rules.retireCapability(target)
+  #expect(rules.effective(target) == .always)
   #expect(Completion.options(["policy", "demo"]) == ["l0", "l1", "l2", "l3", "--reset"])
 }
 

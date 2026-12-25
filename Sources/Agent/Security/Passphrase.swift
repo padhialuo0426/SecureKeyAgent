@@ -64,7 +64,7 @@ enum Passphrase: String {
     try regular(file)
     let box = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: file))
     let raw = try box.unlockFile(
-      reason: reason ?? (self == .ssh ? TouchIDPrompt.legacySSH : .gpg).reason(), binding: binding,
+      reason: reason ?? TouchIDPrompt.gpg.reason(), binding: binding,
       approval: approval)
     // The v1 domain is part of the original key format. Renaming it changes the passphrase.
     return HKDF<SHA256>.deriveKey(
@@ -113,43 +113,6 @@ enum Passphrase: String {
         UnsafeRawBufferPointer(bytes), to: destination, until: .now.advanced(by: .seconds(3)))
     }
   }
-}
-func askpass() throws {
-  let parent = getppid()
-  let path = try parentPath()
-  guard ["/usr/bin/ssh-add", "/usr/bin/ssh-keygen"].contains(path),
-    let grand = TerminalSession.info(parent)?.kp_eproc.e_ppid,
-    try ProcessSecurity.inspect(pid: grand).hash == ProcessSecurity.inspect().hash,
-    TerminalSession.info(parent)?.kp_eproc.e_ppid == grand, getppid() == parent
-  else { throw Failure("Untrusted caller") }
-  if path == "/usr/bin/ssh-add",
-    ProcessInfo.processInfo.environment["SKA_FILE_APPROVAL"] == "1"
-  {
-    return try GPGPinentry.request()
-  }
-  if path == "/usr/bin/ssh-keygen",
-    ProcessInfo.processInfo.environment["SKA_IMPORT_PASSPHRASE"] == "1"
-  {
-    return try GPGPinentry.request(waitForSocket: true)
-  }
-  let state = try PolicyStore.load()
-  try state.permit("local/identity")
-  let reason: String?
-  if path == "/usr/bin/ssh-keygen",
-    let destination = ProcessInfo.processInfo.environment["SKA_EXPORT_DESTINATION"]
-  {
-    try require(
-      !destination.isEmpty
-        && !destination.unicodeScalars.contains(where: {
-          CharacterSet.controlCharacters.contains($0)
-        }), "Invalid export destination")
-    reason = TouchIDPrompt.export(
-      "identity", try SSHAgent.localIdentity().fingerprint, destination
-    ).reason()
-  } else {
-    reason = nil
-  }
-  try Passphrase.ssh.emit(reason: reason, beforeWrite: { try PolicyStore.check(state) })
 }
 func pinentry() throws {
   let agent = URL(fileURLWithPath: try GPGTools.path("gpg-agent"))

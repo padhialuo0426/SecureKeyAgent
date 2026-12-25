@@ -59,22 +59,6 @@ enum KeyManagerCLI {
         add("named", id, level: rules.effective("named/" + id.fingerprint))
       } catch { warnings.append("SSH: " + name) }
     }
-    for name in try entries(AutomationJob.root) {
-      do {
-        let id = try AutomationJob.read(name)
-        add("job", id, level: rules.effective(AutomationJob.target(id)))
-      } catch { warnings.append("Job: " + name) }
-    }
-    if fm.fileExists(atPath: sshPublic.path) {
-      let c = try String(contentsOf: sshPublic, encoding: .utf8).split(whereSeparator: {
-        $0.isWhitespace
-      })
-      if c.count >= 2, let pub = Data(base64Encoded: String(c[1])) {
-        add(
-          "local", SSHIdentity(name: "identity", algorithm: String(c[0]), blob: pub),
-          level: rules.effective("local/identity"))
-      }
-    }
     let gpgAvailable =
       (try? GPGTools.path("gpg")) != nil && (try? GPGTools.path("gpg-agent")) != nil
     if gpgAvailable {
@@ -83,13 +67,6 @@ enum KeyManagerCLI {
       }
     } else {
       warnings.append("GnuPG unavailable")
-    }
-    if fm.fileExists(atPath: SecureEnclaveSigner.publicKey.path) {
-      let pub = try Data(contentsOf: SecureEnclaveSigner.publicKey)
-      keys.append(
-        KeyInfo(
-          "native:signing", .enclave, "signing", "ML-DSA-87", fingerprint(pub), ["sign"], "native",
-          rules.effective("native/signing").rawValue, policyGroup: "native", policyName: "signing"))
     }
     for name in try entries(EnclaveKey.folder, extension: ".json") {
       do {
@@ -138,8 +115,7 @@ enum KeyManagerCLI {
               key.level != "deny" && gpgActive.contains(record.grips.joined(separator: "+"))
           }
         } else if key.provider == .ssh {
-          let target =
-            key.protection == "local" ? "local/identity" : key.protection + "/" + key.fingerprint
+          let target = key.protection + "/" + key.fingerprint
           if key.level == "session" { keys[i].sessions = sshSessions[target] }
           keys[i].temporaryAvailable = served.contains(target)
           keys[i].temporaryGrant = key.level != "deny" && active.contains(target)
@@ -158,12 +134,9 @@ enum KeyManagerCLI {
   static func exported(_ item: KeyInfo) throws -> Data {
     switch item.protection {
     case "ssh": return Data((try SSHKeychain.read(item.name).identity.line + "\n").utf8)
-    case "job": return Data((try AutomationJob.read(item.name).line + "\n").utf8)
     case "named": return Data((try NamedSSH.read(item.name).line + "\n").utf8)
-    case "local": return try Data(contentsOf: sshPublic)
     case "gpg":
       return try ManagedGPG.publicData(["--armor", "--export", item.parent ?? item.fingerprint])
-    case "native": return try Data(contentsOf: SecureEnclaveSigner.publicKey)
     case "enclave": return try EnclaveKey.read(item.name).publicBytes
     default: throw Failure("Unknown provider")
     }

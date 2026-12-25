@@ -56,8 +56,6 @@ enum KeyRotation {
     try PolicyConsent.authenticate("L3 · " + old.fingerprint + " → " + next.fingerprint)
     let target: String
     switch old.protection {
-    case "local": target = "local/identity"
-    case "native": target = "native/signing"
     case "named", "ssh", "enclave": target = old.protection + "/" + old.fingerprint
     default: throw Failure("Use OpenPGP certificate management")
     }
@@ -97,12 +95,6 @@ enum KeyRotation {
       let record = try SSHKeychain.read(key.name)
       try record.withOpenedKey(for: .sign(nil)) { data in
         try PrivateAgent.withKey(data, wipeAfterWrite: true) { try check(record.identity, $0) }
-      }
-    case "local":
-      let id = try SSHAgent.localIdentity()
-      try SSHAgent.encrypted(identity)
-      try SSHImport.withFile(identity) { data in
-        try PrivateAgent.withKey(data, wipeAfterWrite: true, local: true) { try check(id, $0) }
       }
     default: throw Failure("Unsupported SSH replacement")
     }

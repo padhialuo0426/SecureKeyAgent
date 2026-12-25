@@ -238,6 +238,17 @@ enum CLI {
       if entry.protection == "enclave" {
         let item = try EnclaveKey.read(entry.name)
         try item.approved { try item.check(ctx: $0) }
+      } else if entry.protection == "ssh" {
+        let record = try SSHKeychain.read(entry.name)
+        try record.withOpenedKey(for: .sign(nil)) { bytes in
+          try PrivateAgent.withKey(bytes, wipeAfterWrite: true) { socket in
+            try socket.sendPacket(Data([11]))
+            let reply = try socket.packet()
+            try require(
+              reply.starts(with: Data([12, 0, 0, 0, 1]) + SSHFrame.field(record.identity.blob)),
+              "Key does not match Keychain record")
+          }
+        }
       } else if entry.protection == "named" {
         let id = try NamedSSH.read(entry.name)
         try NamedSSH.withKey(id) { socket in
@@ -255,17 +266,6 @@ enum CLI {
       let target = args[1]
       let input = try readBoundedFile(URL(fileURLWithPath: args[2]))
       let sigURL = URL(fileURLWithPath: args[3])
-      if target == "native:signing"
-        || (target == "signing"
-          && (try? fm.fileExists(atPath: EnclaveKey.url("signing").path)) != true)
-      {
-        if sub == "sign" {
-          try SecureEnclaveSigner.sign(URL(fileURLWithPath: args[2]), sigURL)
-        } else {
-          try SecureEnclaveSigner.verify(SecureEnclaveSigner.publicKey, URL(fileURLWithPath: args[2]), sigURL)
-        }
-        return
-      }
       let name = target.hasPrefix("enclave:") ? String(target.dropFirst(8)) : target
       let item = try EnclaveKey.read(name)
       if sub == "sign" {

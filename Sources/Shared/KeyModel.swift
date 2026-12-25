@@ -17,19 +17,17 @@ public struct Algorithm: Codable, Identifiable, Hashable, Sendable {
   public let title: String
   public let roles: [String]
   public let sizes: [Int]
-  public let legacy: Bool
   public let external: Bool
   public let pq: Bool
   public var ietf: Bool { id.hasPrefix("ietf") || id.hasPrefix("mlk") }
   public init(
-    _ id: String, _ title: String, _ roles: [String], sizes: [Int] = [], legacy: Bool = false,
+    _ id: String, _ title: String, _ roles: [String], sizes: [Int] = [],
     external: Bool = false, pq: Bool = false
   ) {
     self.id = id
     self.title = title
     self.roles = roles
     self.sizes = sizes
-    self.legacy = legacy
     self.external = external
     self.pq = pq
   }
@@ -56,7 +54,7 @@ public struct KeyInfo: Codable, Identifiable, Sendable {
   public var temporaryGrant: Bool?
   public var temporaryAvailable: Bool?
   public var supportsSession: Bool {
-    ["ssh", "named", "local", "gpg"].contains(protection)
+    ["ssh", "named", "gpg"].contains(protection)
   }
   public var hardwareBound: Bool { provider == .enclave || algorithm.contains("FIDO") }
   public var supportsEnclaveSSH: Bool {
@@ -64,11 +62,11 @@ public struct KeyInfo: Codable, Identifiable, Sendable {
       && algorithm.hasPrefix("P-256")
   }
   public var portableSoftware: Bool {
-    !hardwareBound && ["ssh", "named", "local", "gpg"].contains(protection)
+    !hardwareBound && ["ssh", "named", "gpg"].contains(protection)
   }
   public var canExportPrivate: Bool {
     !hardwareBound && hasPrivateMaterial != false && level != "deny"
-      && ["ssh", "named", "local", "gpg"].contains(protection)
+      && ["ssh", "named", "gpg"].contains(protection)
   }
   public enum PrivateExportFormat: String, CaseIterable, Identifiable, Sendable {
     case openssh, pem, pkcs8
@@ -195,8 +193,6 @@ public enum Catalog {
       Algorithm("mlk768_np384", "ML-KEM-768 + P-384 · RFC 9980", ["encr"], pq: true),
       Algorithm("mlk768_bp384", "ML-KEM-768 + Brainpool P-384 · RFC 9980", ["encr"], pq: true),
     ]
-    results.append(Algorithm("dsa", "DSA", sign, sizes: [3072, 2048], legacy: true))
-    results.append(Algorithm("elg", "ElGamal", ["encr"], sizes: [4096, 3072, 2048], legacy: true))
     return results
   }()
 }
@@ -260,8 +256,8 @@ public enum ManagerBuild {
   public static let identifier =
     production ? "local.SecureKeyAgent.manager" : "local.SecureKeyAgent.preview"
   public static let helper = "skamgr"
-  public static let version = "1.4.2"
-  public static let build = "19"
+  public static let version = "1.4.3"
+  public static let build = "20"
   public static let vaultChangedNotification = identifier + ".vaultDidChange"
   public static let mainDirectory = ".local/share/secure-key-agent"
   public static let previewDirectory = "Library/Application Support/SecureKeyAgent Preview"
@@ -330,7 +326,7 @@ public struct ActivityEntry: Codable, Identifiable, Sendable {
 
 extension KeyInfo {
   public var canRotate: Bool {
-    protection != "job" && level != "deny" && !isRevoked && hasPrivateMaterial != false
+    level != "deny" && !isRevoked && hasPrivateMaterial != false
   }
   public func acceptsReplacement(_ next: KeyInfo, now: Date = .now) -> Bool {
     guard canRotate, next.canRotate, next.id != id, next.fingerprint != fingerprint,

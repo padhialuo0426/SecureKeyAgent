@@ -179,7 +179,6 @@ final class TemporaryGrants: @unchecked Sendable {
         switch entry {
         case .keychain(let id): id.target
         case .named(let id): id.namedTarget
-        case .local: "local/identity"
         case .enclave(let item, _): item.target
         }
       }
@@ -203,18 +202,10 @@ final class TemporaryGrants: @unchecked Sendable {
     let key: String
     let envelope: Envelope
     let binding: Data
-    if requested == "local:identity" {
-      let item = try SSHAgent.localIdentity()
-      let protectedKey = try ProtectedIdentity.ssh(item, local: true)
-      key = protectedKey.target
-      try rules.permit(key)
-      label = item.name + " " + item.fingerprint
-      envelope = protectedKey.owner
-      binding = protectedKey.domain
-    } else if requested.hasPrefix("named:") {
+    if requested.hasPrefix("named:") {
       let name = String(requested.dropFirst(6))
       let item = try NamedSSH.read(name)
-      let protectedKey = try ProtectedIdentity.ssh(item, local: false)
+      let protectedKey = try ProtectedIdentity.namedSSH(item)
       key = protectedKey.target
       try rules.permit(key)
       label = item.name + " " + item.fingerprint
@@ -245,12 +236,10 @@ final class TemporaryGrants: @unchecked Sendable {
   }
 
   func listen(
-    allowed: [SSHIdentity] = [], file: SSHIdentity? = nil, local: Bool = false,
     sessions: @escaping @Sendable () -> LiveSessions = { [:] }
-  ) throws
-    -> AgentSocket
-  {
-    let path = Self.path(gpg)
+  ) throws -> AgentSocket {
+    try require(gpg, "Use listenDynamic for SSH")
+    let path = Self.path(true)
     var st = stat()
     if lstat(path, &st) == 0 {
       try require(
@@ -273,7 +262,7 @@ final class TemporaryGrants: @unchecked Sendable {
         DispatchQueue.global().async {
           defer { slots.signal() }
           do {
-            try server.handle(c, allowed: allowed, file: file, local: local, sessions: sessions)
+            try server.handleGPG(c, sessions: sessions)
           } catch {
             try? c.sendPacket(Data([5]))
           }
@@ -282,24 +271,14 @@ final class TemporaryGrants: @unchecked Sendable {
     }
     return socket
   }
-  private func handle(
-    _ c: AgentSocket, allowed: [SSHIdentity], file: SSHIdentity?, local: Bool,
-    sessions: () -> LiveSessions
-  )
-    throws
-  {
+
+  private func handleGPG(_ c: AgentSocket, sessions: () -> LiveSessions) throws {
     guard let peer = SigningPeer(c), peer.isCurrent, try peer.identity.matchesCurrentBuild() else {
       throw Failure("Unexpected policy caller")
     }
     let request = String(decoding: try c.packet(timeout: 3), as: UTF8.self)
     if request == "sessions" {
       try c.sendPacket(Data([6]) + JSONEncoder().encode(sessions()))
-      return
-    }
-    if request == "targets" {
-      let names =
-        allowed.map(\.target) + (file.map { [local ? "local/identity" : $0.namedTarget] } ?? [])
-      try c.sendPacket(Data([6]) + Data(names.joined(separator: "\n").utf8))
       return
     }
     if request == "list" {
@@ -314,42 +293,16 @@ final class TemporaryGrants: @unchecked Sendable {
     if session == nil { try DesktopGrant.verifyParent(of: peer.pid) }
     guard let window else { throw Failure("No authorization window") }
     let grant = SigningAuthorization(
-      window, pid: session?.sid ?? peer.pid, gpg: gpg, temporary: true)
-    let label: String
-    let key: String
-    let envelope: Envelope
-    let binding: Data
-    if gpg {
-      let item = try GPGKey.resolve(requested)
-      try require(!item.revoked, "Revoked GPG key")
-      try rules.requireUsable(item.target, grips: item.grips)
-      key = item.grips.joined(separator: "+")
-      label = "GPG " + item.fingerprint
-      try regular(Passphrase.gpg.file)
-      envelope = try JSONDecoder().decode(
-        Envelope.self, from: Data(contentsOf: Passphrase.gpg.file))
-      binding = Passphrase.gpg.binding
-    } else if let file {
-      try require(
-        requested == (local ? "local:identity" : "named:" + file.name), "Identity not served")
-      let item = try local ? SSHAgent.localIdentity() : NamedSSH.read(file.name)
-      try require(file == item, "Identity changed")
-      let protectedKey = try ProtectedIdentity.ssh(item, local: local)
-      key = protectedKey.target
-      try rules.permit(key)
-      label = item.name + " " + item.fingerprint
-      envelope = protectedKey.owner
-      binding = protectedKey.domain
-    } else {
-      let item = try SSHKeychain.read(requested)
-      try rules.permit(item.identity.target)
-      try require(rules.effective(item.identity.target) != .auto, "Persistent grant already active")
-      try require(allowed.contains(item.identity), "Identity not served")
-      label = item.identity.name + " " + item.identity.fingerprint
-      key = item.identity.target
-      envelope = item.wrapped
-      binding = item.identity.binding
-    }
+      window, pid: session?.sid ?? peer.pid, gpg: true, temporary: true)
+    let item = try GPGKey.resolve(requested)
+    try require(!item.revoked, "Revoked GPG key")
+    try rules.requireUsable(item.target, grips: item.grips)
+    let key = item.grips.joined(separator: "+")
+    let label = "GPG " + item.fingerprint
+    try regular(Passphrase.gpg.file)
+    let envelope = try JSONDecoder().decode(
+      Envelope.self, from: Data(contentsOf: Passphrase.gpg.file))
+    let binding = Passphrase.gpg.binding
     _ = try envelope.unlockFile(
       reason: Automation.prompt(label, persistent: false), binding: binding, approval: grant)
     grant.context.interactionNotAllowed = true

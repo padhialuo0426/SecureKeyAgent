@@ -93,7 +93,6 @@ enum BackupArchive {
         "Unsupported portable entry")
       var binding: Data?
       if path == "GPG.json" { binding = Passphrase.gpg.binding }
-      if path == "SSH.json" { binding = Passphrase.ssh.binding }
       if path.hasSuffix("/envelope") {
         binding = Data(("SecureKeyAgent/named/v1/" + path.split(separator: "/")[1]).utf8)
       }

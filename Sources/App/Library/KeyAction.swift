@@ -23,7 +23,7 @@ struct KeyAction: Identifiable {
       return tr(
         "Only public material is available.", "本机只有对应公钥。", "此處只有公開金鑰。", "公開鍵のみです。", "공개 키만 있습니다.")
     }
-    if key.level == "deny" && key.protection != "job" {
+    if key.level == "deny" {
       return tr(
         "Re-enable this key first.", "请先解除这把密钥的禁用状态。", "請先解除金鑰禁用。", "先にこの鍵を有効にしてください。",
         "먼저 키를 활성화하세요.")
@@ -34,16 +34,11 @@ struct KeyAction: Identifiable {
         "永久授权已生效。请先切换到其他等级再重新设置。", "永久授權已生效，請先切換等級。", "永続許可を先に解除してください。", "영구 허용을 먼저 해제하세요.")
     }
     if kind == .temporary && key.provider != .enclave && key.temporaryAvailable != true {
-      if key.protection == "job" {
-        return tr(
-          "Automation jobs require persistent access.", "自动化任务只支持永久授权。", "自動化工作僅支援永久授權。",
-          "ジョブは永続許可のみです。", "작업은 영구 허용만 지원합니다.")
-      }
       return key.provider == .ssh
         ? tr(
-          "In Background Services, select this SSH identity and enable SSH first.",
-          "请先在“后台服务”中选择此 SSH 身份并启用服务。", "請在背景服務選取此 SSH 身分並啟用服務。",
-          "バックグラウンドサービスでこの SSH 鍵を有効にしてください。", "백그라운드 서비스에서 이 SSH 키를 먼저 활성화하세요.")
+          "Enable SSH in Background Services first.",
+          "请先在“后台服务”中启用 SSH 服务。", "請先在「背景服務」中啟用 SSH 服務。",
+          "先にバックグラウンドサービスで SSH を有効にしてください。", "먼저 백그라운드 서비스에서 SSH를 활성화하세요.")
         : tr(
           "Enable GPG in Background Services first.", "请先在“后台服务”中启用 GPG。", "請先啟用 GPG 背景服務。",
           "先に GPG を有効にしてください。", "먼저 GPG 서비스를 활성화하세요.")

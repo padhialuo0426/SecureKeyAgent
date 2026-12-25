@@ -99,14 +99,11 @@ enum PEMKey {
     return Data((lines.joined(separator: "\n") + "\n").utf8)
   }
 
-  /// Convert an unencrypted RFC 8410 Ed25519 PKCS#8 PEM (`-----BEGIN PRIVATE KEY-----`)
-  /// into a canonical unencrypted OpenSSH v1 `ssh-ed25519` private key.
-  static func ed25519PKCS8ToOpenSSH(_ bytes: UnsafeRawBufferPointer) -> Data? {
-    guard headerLabel(bytes) == "PRIVATE KEY", var der = pemBody(bytes) else { return nil }
-    defer { der.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
-    guard var seed = extractEd25519SeedFromPKCS8(der) else { return nil }
-    defer { seed.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
-    guard let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: seed) else { return nil }
+  /// Encode an Ed25519 32-byte seed into a canonical unencrypted OpenSSH v1 private key.
+  static func encodeEd25519OpenSSH(seed: Data, comment: String = "") -> Data? {
+    guard seed.count == 32,
+      let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: seed)
+    else { return nil }
     let pub = key.publicKey.rawRepresentation
     let alg = Data("ssh-ed25519".utf8)
     let pubBlob = SSHFrame.field(alg) + SSHFrame.field(pub)
@@ -127,7 +124,7 @@ enum PEMKey {
     secret64.append(seed)
     secret64.append(pub)
     priv.append(SSHFrame.field(secret64))
-    priv.append(SSHFrame.field(Data()))  // empty comment
+    priv.append(SSHFrame.field(Data(comment.utf8)))
     var pad: UInt8 = 1
     while priv.count % 8 != 0 {
       priv.append(pad)
@@ -144,6 +141,16 @@ enum PEMKey {
     blob.append(SSHFrame.field(pubBlob))
     blob.append(SSHFrame.field(priv))
     return wrapPEM(label: "OPENSSH PRIVATE KEY", body: blob)
+  }
+
+  /// Convert an unencrypted RFC 8410 Ed25519 PKCS#8 PEM (`-----BEGIN PRIVATE KEY-----`)
+  /// into a canonical unencrypted OpenSSH v1 `ssh-ed25519` private key.
+  static func ed25519PKCS8ToOpenSSH(_ bytes: UnsafeRawBufferPointer) -> Data? {
+    guard headerLabel(bytes) == "PRIVATE KEY", var der = pemBody(bytes) else { return nil }
+    defer { der.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
+    guard var seed = extractEd25519SeedFromPKCS8(der) else { return nil }
+    defer { seed.withUnsafeMutableBytes { LockedMemory.wipe($0) } }
+    return encodeEd25519OpenSSH(seed: seed)
   }
 
   /// Convert an unencrypted OpenSSH v1 `ssh-ed25519` private key into RFC 8410 PKCS#8 PEM.
@@ -273,7 +280,7 @@ enum PEMKey {
       args += ["-N", "", "-f", file.path]
       var env = childEnv
       env["SKA_IMPORT_PASSPHRASE"] = "1"
-      env["SSH_ASKPASS"] = try helper("askpass").path
+      env["SSH_ASKPASS"] = try helper("named-askpass").path
       env["SSH_ASKPASS_REQUIRE"] = "force"
       let nullFD = open("/dev/null", O_RDONLY | O_CLOEXEC)
       try require(nullFD >= 0, "Cannot open /dev/null")
@@ -318,7 +325,7 @@ enum PEMKey {
     }
   }
 
-  private static func wipeFile(_ url: URL) {
+  static func wipeFile(_ url: URL) {
     let fd = open(url.path, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
     guard fd >= 0 else { return }
     defer { close(fd) }

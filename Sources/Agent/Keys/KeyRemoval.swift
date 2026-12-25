@@ -39,11 +39,10 @@ enum KeyRemoval {
           try check()
           try SSHKeychain.remove(key.name, confirm: key.fingerprint)
         }
-      case "named", "job":
-        let named = key.protection == "named"
-        try lock((named ? "named-" : "job-") + key.name) {
+      case "named":
+        try lock("named-" + key.name) {
           try check()
-          let folder = try named ? NamedSSH.directory(key.name) : AutomationJob.dir(key.name)
+          let folder = try NamedSSH.directory(key.name)
           try secureDirectory(folder)
           let expected: Set<String> = ["identity", "identity.pub", "envelope"]
           try require(
@@ -57,18 +56,6 @@ enum KeyRemoval {
         let path = try EnclaveKey.url(key.name)
         try regular(path)
         try fm.removeItem(at: path)
-      case "local", "native":
-        let local = key.protection == "local"
-        targets = [local ? "local/identity" : "native/signing"]
-        try lock(local ? "ssh-mutate" : "native", wait: 2.0) {
-          try check()
-          let files =
-            local
-            ? [identity, Passphrase.ssh.file, sshPublic]
-            : [SecureEnclaveSigner.handle, SecureEnclaveSigner.publicKey]
-          for file in files { try regular(file) }
-          for file in files { try fm.removeItem(at: file) }
-        }
       case "gpg":
         let fingerprints = Set(args.dropFirst())
         targets = fingerprints.map { "gpg/" + $0 }

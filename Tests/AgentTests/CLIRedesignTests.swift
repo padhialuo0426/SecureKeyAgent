@@ -17,6 +17,8 @@ import Testing
   for topic in Help.topics {
     let text = Help.render(topic)
     #expect(text.contains("skamgr \(topic)"))
+    #expect(!text.contains("serve-local"))
+    #expect(!text.contains("ssh job"))
   }
 }
 

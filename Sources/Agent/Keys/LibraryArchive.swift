@@ -21,7 +21,6 @@ enum LibraryArchive {
 
   static func accepted(_ path: String) -> Bool {
     if [
-      "identity", "identity.pub", "SSH.json", "signing.se", "signing.pub",
       "GPG.json", "git-allowed-signers", "gpg/pubring.kbx", "gpg/trustdb.gpg", "gpg/tofu.db",
     ].contains(path) {
       return true
@@ -56,14 +55,13 @@ enum LibraryArchive {
     let selected = state.keys.filter { !portable || $0.portableSoftware }
     try require(!selected.isEmpty, "No supported software keys")
     try require(
-      !selected.contains { $0.level == "deny" || $0.protection == "job" },
-      "A blocked key or automation job prevents a complete personal backup")
+      !selected.contains { $0.level == "deny" },
+      "A blocked key prevents a complete personal backup")
     let records = try SSHKeychain.names().map { try SSHKeychain.read($0) }.filter { record in
       !portable || selected.contains { $0.protection == "ssh" && $0.name == record.identity.name }
     }
     let named = Set(selected.filter { $0.protection == "named" }.map(\.name))
     let imported = Set(records.map { "ssh-public/" + $0.identity.name + ".pub" })
-    let hasLocal = selected.contains { $0.protection == "local" }
     let hasGPG = selected.contains { $0.provider == .gpg }
     let allowedSecrets =
       portable && hasGPG
@@ -79,7 +77,6 @@ enum LibraryArchive {
         return named.contains(String(path.split(separator: "/")[1]))
       }
       if path.hasPrefix("ssh-public/") { return imported.contains(path) }
-      if ["identity", "identity.pub", "SSH.json"].contains(path) { return hasLocal }
       if path.hasPrefix("gpg/private-keys-v1.d/") { return allowedSecrets.contains(path) }
       if path.hasPrefix("gpg/openpgp-revocs.d/") { return allowedRevocations.contains(path) }
       return hasGPG
@@ -161,7 +158,6 @@ enum LibraryArchive {
       files["ssh-public/" + item.name + ".pub"] = Data((record.identity.line + "\n").utf8)
     case "named":
       paths = ["identity", "identity.pub", "envelope"].map { "named-ssh/" + item.name + "/" + $0 }
-    case "local": paths = ["identity", "identity.pub", "SSH.json"]
     case "gpg":
       guard let publicBox else { throw Failure("Missing public certificate") }
       let primary = item.parent ?? item.fingerprint
@@ -194,7 +190,7 @@ enum LibraryArchive {
   private static func install(_ contents: Contents) throws {
     var present = try fm.contentsOfDirectory(atPath: vault.path)
     #if INTEGRATION_FIXTURE
-      present.removeAll { $0 == "fixture-approved" }
+      present.removeAll { $0 == "fixture-approved" || $0 == ".fixture-keychain" }
     #endif
     try require(
       present.allSatisfy { $0.hasSuffix(".lock") || $0 == ".DS_Store" || $0 == "activity" }

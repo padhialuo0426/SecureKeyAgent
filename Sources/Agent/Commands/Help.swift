@@ -134,13 +134,10 @@ enum Help {
         "",
         t("USAGE", "用法", "用法", "使い方", "사용법"),
         "  skamgr ssh import <name> <file> [--passphrase-stdin]",
-        "  skamgr ssh new <name> <algorithm> [bits] [--format openssh|pem|pkcs8]",
+        "  skamgr ssh new <name> <algorithm> [bits]",
         "  skamgr ssh export <name> --output <new-file>",
         "  skamgr ssh rm <name> <SHA256:fingerprint>",
-        "  skamgr ssh serve [name ...]",
-        "  skamgr ssh serve-local",
-        "  skamgr ssh job create <name> --algorithm mldsa44-ed25519|ed25519|ecdsa",
-        "  skamgr ssh job serve|socket|pub <name>",
+        "  skamgr ssh serve",
       ].joined(separator: "\n")
     case "gpg":
       return [

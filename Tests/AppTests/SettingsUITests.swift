@@ -42,12 +42,12 @@ import Testing
   window.contentView = host
   defer { window.close() }
 
-  for tab in [SettingsTab.general, .shell, .security] {
+  for tab in [SettingsTab.general, .shell, .security, .updates] {
     nav.open(tab)
     host.layoutSubtreeIfNeeded()
     try await Task.sleep(for: .milliseconds(30))
   }
-  #expect(nav.selectedTab == .security)
+  #expect(nav.selectedTab == .updates)
 }
 
 @MainActor

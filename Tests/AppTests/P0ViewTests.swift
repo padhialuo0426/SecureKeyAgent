@@ -40,11 +40,10 @@ import Testing
   #expect(RotationPlan(old: old).arguments(candidate(), retire: true, input: "RETIRE OLD") == nil)
 }
 
-@Test func portableBackupExcludesHardwareAndJobs() {
+@Test func portableBackupExcludesHardware() {
   for key in [
     KeyInfo("k", .enclave, "k", "ECDSA", "A", ["sign"], "enclave", "always"),
     KeyInfo("f", .ssh, "f", "Ed25519 · FIDO", "B", ["auth"], "named", "session"),
-    KeyInfo("j", .ssh, "j", "RSA", "C", ["sign"], "job", "auto"),
   ] {
     #expect(!key.portableSoftware)
   }

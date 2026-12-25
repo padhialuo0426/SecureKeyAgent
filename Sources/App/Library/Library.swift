@@ -20,12 +20,13 @@ func roleName(_ role: String) -> String {
 }
 func sshSource(_ group: String) -> String {
   switch group {
-  case "ssh": tr("Imported · Keychain", "已导入 · 钥匙串", "已匯入 · 鑰匙圈", "読み込み済み · キーチェーン", "가져온 키 · 키체인")
-  case "job": tr("Automation job", "自动化任务", "自動化工作", "自動化ジョブ", "자동화 작업")
-  case "local": tr("Local identity", "本地文件身份", "本機檔案身分", "ローカル ID", "로컬 ID")
-  default:
+  case "ssh":
     tr(
-      "Named SSH key", "命名 SSH 密钥", "具名 SSH 金鑰", "名前付き SSH 鍵", "명명된 SSH 키")
+      "Keychain · ML-KEM-1024 + AES-256-GCM", "钥匙串 · ML-KEM-1024 + AES-256-GCM",
+      "鑰匙圈 · ML-KEM-1024 + AES-256-GCM", "キーチェーン · ML-KEM-1024 + AES-256-GCM",
+      "키체인 · ML-KEM-1024 + AES-256-GCM")
+  default:
+    tr("Named SSH key", "命名 SSH 密钥", "具名 SSH 金鑰", "名前付き SSH 鍵", "명명된 SSH 키")
   }
 }
 func policyName(_ level: String) -> String {
