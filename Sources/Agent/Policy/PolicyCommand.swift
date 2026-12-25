@@ -1,6 +1,10 @@
-import Darwin
 // SPDX-License-Identifier: Apache-2.0
+import Darwin
 import Foundation
+
+#if canImport(KeyModel)
+  import KeyModel
+#endif
 
 struct GPGKey: Equatable {
   let fingerprint: String
@@ -52,80 +56,154 @@ struct GPGKey: Equatable {
 }
 
 enum PolicyCommand {
-  static func list() throws {
-    let rules = try PolicyStore.load()
-    out(
-      "Default · " + rules.standard.label
-        + " · SSH \(rules.sshMinutes) min · GPG \(rules.gpgMinutes) min")
-    func temporary(_ gpg: Bool) throws -> Set<String> {
-      guard fm.fileExists(atPath: TemporaryGrants.path(gpg)) else { return [] }
-      return Set(try TemporaryGrants.request(gpg, "list").split(separator: "\n").map(String.init))
+  static func list(_ args: [String] = []) throws {
+    var plain = false
+    for arg in args {
+      switch arg {
+      case "--plain": plain = true
+      default:
+        throw UsageError("Unknown option '\(arg)'", hint: "Usage: skamgr policy [ls] [--plain]", topic: "policy")
+      }
     }
-    let ssh = try temporary(false)
-    let gpg = try temporary(true)
-    for name in try SSHKeychain.names() {
-      let id = try SSHKeychain.read(name).identity
-      let level = rules.effective(id.target)
+    let inv = try KeyManagerCLI.inventory(live: true)
+    let usePlain = plain || isatty(STDOUT_FILENO) == 0
+    if !usePlain {
+      let c = TerminalStyle.stdoutColor
       out(
-        "ssh \(name) · \(id.fingerprint) · "
-          + (ssh.contains(id.target)
-            ? "L0 auto temporary" : level.label + (level == .auto ? " persistent" : "")))
+        TerminalStyle.bold("Default", color: c) + "  \(inv.defaultLevel)  "
+          + TerminalStyle.dim("·  L1 timeout: SSH \(inv.sshMinutes)m · GPG \(inv.gpgMinutes)m", color: c))
+      out("")
     }
-    for key in try GPGKey.list() {
-      let temp =
-        rules.gpgLevel(key.grips) != .deny && gpg.contains(key.grips.joined(separator: "+"))
-      out(
-        "gpg \(key.fingerprint) · " + (temp ? "L0 auto temporary" : rules.gpgLevel(key.grips).label)
-      )
+    let rows = inv.keys.map { key -> [String] in
+      let name = key.parent == nil ? key.name : "↳ " + key.name
+      return [
+        key.provider.rawValue,
+        name,
+        CLI.formattedPolicy(key, color: !usePlain && TerminalStyle.stdoutColor),
+        usePlain ? key.fingerprint : KeySelector.shortFingerprint(key.fingerprint),
+      ]
     }
-    for pair in [("native/signing", SecureEnclaveSigner.handle), ("local/identity", identity)]
-    where fm.fileExists(atPath: pair.1.path) {
-      out(
-        pair.0 + " · "
-          + (ssh.contains(pair.0) ? "L0 auto temporary" : rules.effective(pair.0).label))
-    }
-    for name in try KeyManagerCLI.entries(NamedSSH.root) {
-      let identity = try NamedSSH.read(name)
-      out(
-        "named " + name + " · " + identity.fingerprint + " · "
-          + (ssh.contains("named/" + identity.fingerprint)
-            ? "L0 auto temporary" : rules.effective("named/" + identity.fingerprint).label))
-    }
-    for name in try KeyManagerCLI.entries(EnclaveKey.folder, extension: ".json") {
-      let key = try EnclaveKey.read(name)
-      out(
-        "enclave " + name + " · " + KeyManagerCLI.fingerprint(key.publicBytes) + " · "
-          + rules.effective(key.target).label)
-    }
-    try AutomationJob.list(rules)
-  }
-  static func main(_ args: [String], desktop: DesktopGrant? = nil) throws {
-    switch args.first {
-    case "list" where args.count == 1: return try list()
-    case "timeout" where args.count <= 2:
-      return try PolicyStore.duration(args.dropFirst().first, ssh: true, gpg: true)
-    case "default" where args.count == 1:
-      out(try PolicyStore.load().standard.label)
+    if rows.isEmpty {
+      if !usePlain { out(TerminalStyle.dim("No keys found.")) }
       return
-    case "default" where args.count == 2:
-      guard let next = AccessLevel(rawValue: args[1]), next != .auto else {
-        throw Failure("Default: session, always, deny")
+    }
+    out(
+      TerminalStyle.table(
+        headers: ["TYPE", "NAME", "POLICY", "FINGERPRINT"],
+        rows: rows,
+        plain: usePlain
+      ))
+  }
+
+  static func main(_ args: [String], desktop: DesktopGrant? = nil) throws {
+    guard let first = args.first else {
+      return try list()
+    }
+    switch first {
+    case "ls", "list":
+      return try list(Array(args.dropFirst()))
+    case "default":
+      let rest = Array(args.dropFirst())
+      if rest.isEmpty {
+        out(try PolicyStore.load().standard.label)
+        return
+      }
+      guard rest.count == 1, let next = KeySelector.parseLevel(rest[0]), next != .auto else {
+        throw UsageError(
+          "Default policy must be l1 (session), l2 (always), or l3 (deny)",
+          hint: "Example: skamgr policy default l1",
+          topic: "policy")
       }
       try PolicyStore.change("default → " + next.label) { $0.standard = next }
       out("Default · " + next.label)
       return
-    default: break
+    case "timeout":
+      var minutes: String?
+      var ssh = false
+      var gpg = false
+      for arg in args.dropFirst() {
+        switch arg {
+        case "--ssh": ssh = true
+        case "--gpg": gpg = true
+        default:
+          if arg.hasPrefix("-") {
+            throw UsageError("Unknown option '\(arg)'", hint: "Usage: skamgr policy timeout [1|2|5|10|30] [--ssh|--gpg]", topic: "policy")
+          }
+          guard minutes == nil else {
+            throw UsageError("Unexpected argument '\(arg)'", hint: "Usage: skamgr policy timeout [1|2|5|10|30] [--ssh|--gpg]", topic: "policy")
+          }
+          minutes = arg
+        }
+      }
+      if !ssh && !gpg {
+        ssh = true
+        gpg = true
+      }
+      return try PolicyStore.duration(minutes, ssh: ssh, gpg: gpg)
+    default:
+      break
     }
-    let reset = args.first == "reset"
-    try require(
-      (reset && args.count == 3) || (args.first == "set" && (4...5).contains(args.count)), usage)
-    let kind = args[1]
-    let name = args[2]
-    let level = reset ? nil : AccessLevel(rawValue: args[3])
-    try require(reset || level != nil, "Unknown policy")
-    let lifespan = args.count == 5 ? args[4] : "temporary"
-    try require(
-      args.count < 5 || (level == .auto && ["temporary", "persistent"].contains(lifespan)), usage)
+
+    // Short form:
+    //   skamgr policy <key> <l0|l1|l2|l3> [--persistent]
+    //   skamgr policy <key> --reset
+    guard args.count >= 2 else {
+      throw UsageError(
+        "Missing policy level or flag",
+        hint: "Example: skamgr policy \(first) l2  or  skamgr policy \(first) --reset",
+        topic: "policy")
+    }
+    let keyQuery = first
+    var reset = false
+    var persistent = false
+    var levelArg: String?
+    for arg in args.dropFirst() {
+      switch arg {
+      case "--reset": reset = true
+      case "--persistent": persistent = true
+      default:
+        if arg.hasPrefix("-") {
+          throw UsageError("Unknown option '\(arg)'", hint: "Usage: skamgr policy <key> <l0|l1|l2|l3> [--persistent] | --reset", topic: "policy")
+        }
+        guard levelArg == nil else {
+          throw UsageError("Unexpected argument '\(arg)'", hint: "Usage: skamgr policy <key> <l0|l1|l2|l3> [--persistent]", topic: "policy")
+        }
+        levelArg = arg
+      }
+    }
+    if reset {
+      guard levelArg == nil && !persistent else {
+        throw UsageError("--reset cannot be combined with a policy level", topic: "policy")
+      }
+    } else {
+      guard let rawLevel = levelArg, let parsed = KeySelector.parseLevel(rawLevel) else {
+        throw UsageError(
+          "Unknown policy level '\(levelArg ?? "")' (use l0, l1, l2, or l3)",
+          hint: "Example: skamgr policy \(keyQuery) l2",
+          topic: "policy")
+      }
+      if persistent && parsed != .auto {
+        throw UsageError("--persistent is only valid with l0 (auto)", topic: "policy")
+      }
+    }
+
+    let inv = try KeyManagerCLI.inventory(live: false)
+    let entry = try KeySelector.resolve(keyQuery, in: inv.keys)
+    guard let group = entry.policyGroup, let name = entry.policyName else {
+      throw Failure("Policy cannot be changed for \(entry.id)")
+    }
+    let level = reset ? nil : levelArg.flatMap(KeySelector.parseLevel)
+    try apply(group: group, name: name, level: level, persistent: persistent, desktop: desktop)
+  }
+
+  static func apply(
+    group kind: String,
+    name: String,
+    level: AccessLevel?,
+    persistent: Bool,
+    desktop: DesktopGrant? = nil
+  ) throws {
+    let reset = level == nil
     var target: String
     var grips = [String]()
     var record: SSHRecord?
@@ -133,6 +211,7 @@ enum PolicyCommand {
     var selector = name
     var display = name
     var fingerprint = name
+
     switch kind {
     case "ssh":
       let r = try SSHKeychain.read(name)
@@ -163,18 +242,19 @@ enum PolicyCommand {
     case "enclave":
       try require(
         reset || level == .always || level == .deny,
-        "This Secure Enclave key requires user presence")
+        "This Secure Enclave key requires user presence (use l2 or l3)")
       target = try EnclaveKey.read(name).target
     case "job":
-      try require(level == .deny || level == .auto, "Job policies: auto or deny")
-      try require(args.count == 4, "Jobs are persistent")
-      return try AutomationJob.update(name, enable: level == .auto)
+      try require(level == .deny || level == .auto, "Job policies accept only l0 (auto) or l3 (deny)")
+      return try AutomationJob.update(name, enable: level == .auto, desktop: desktop)
     case "native" where name == "signing":
       try require(
-        reset || level == .always || level == .deny, "Only always or deny for standalone keys")
+        reset || level == .always || level == .deny, "Standalone signing keys accept only l2 or l3")
       target = kind + "/" + name
-    default: throw Failure("Unknown policy target")
+    default:
+      throw Failure("Unknown policy target")
     }
+
     if level == .auto {
       let rules = try PolicyStore.load()
       try rules.requireUsable(target, grips: grips)
@@ -182,12 +262,14 @@ enum PolicyCommand {
         try require(desktop.fingerprint == fingerprint, "Key changed")
       }
     }
-    if level == .auto && lifespan == "temporary" {
+
+    if level == .auto && !persistent {
       let rules = try PolicyStore.load()
       try require(
         rules.effective(target) != .auto,
-        "Already persistent; reset the rule before using temporary auto")
+        "Already persistent; run 'skamgr policy \(name) --reset' before using temporary L0")
       try PolicyConsent.warning(display + " " + target, persistent: false, desktop: desktop)
+      if desktop == nil { TerminalStyle.notifyHardwareApprovalIfInteractive() }
       let expected = kind == "gpg" ? grips.joined(separator: "+") : target
       let response = try TemporaryGrants.request(
         kind == "gpg", TemporaryGrants.grantRequest(selector))
@@ -195,6 +277,7 @@ enum PolicyCommand {
       out(target + " · L0 auto temporary")
       return
     }
+
     if level == .auto {
       try PolicyStore.change(target + " → auto", verifiedByKey: true) { state in
         try state.requireUsable(target, grips: grips)

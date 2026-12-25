@@ -253,14 +253,14 @@ struct Generator: View {
           guard let spec, valid else { return }
           switch provider {
           case .ssh:
-            var args = ["ssh", name, spec.id, String(bits)]
-            if sshFormat != .openssh { args.append(sshFormat.rawValue) }
+            var args = ["ssh", "new", name, spec.id, String(bits)]
+            if sshFormat != .openssh { args += ["--format", sshFormat.rawValue] }
             store.create(args)
-          case .enclave: store.create(["enclave", name, spec.id])
+          case .enclave: store.create(["enclave", "new", name, spec.id])
           case .gpg:
             store.create([
-              draft.parent == nil ? "gpg" : "subkey", draft.parent?.fingerprint ?? name, spec.id,
-              String(bits), usage, expiry,
+              "gpg", draft.parent == nil ? "new" : "subkey", draft.parent?.fingerprint ?? name,
+              spec.id, String(bits), usage, expiry,
             ])
           }
         }.buttonStyle(.borderedProminent).tint(.slateAccent).keyboardShortcut(.defaultAction)

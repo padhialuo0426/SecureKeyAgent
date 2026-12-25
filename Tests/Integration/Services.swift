@@ -92,8 +92,9 @@ func integration() throws {
   try fm.createDirectory(at: vault, withIntermediateDirectories: false)
   try Data().write(to: allow)
   try run(app, ["ssh", "_mux", "demo", String(repeating: "a", count: 40)], ok: false)
-  let defaults = try run(app, ["policy", "list"])
-  guard String(decoding: defaults, as: UTF8.self).contains("L1 session · SSH 10 min · GPG 10 min")
+  let defaults = try run(app, ["status"])
+  guard String(decoding: defaults, as: UTF8.self).contains("session")
+    && String(decoding: defaults, as: UTF8.self).contains("SSH 10m")
   else { throw TestFailure("Wrong defaults") }
   try run(app, ["policy", "default", "auto"], ok: false)
   try run(app, ["policy", "default", "automatic"], ok: false)
@@ -106,21 +107,21 @@ func integration() throws {
   try run(app, ["policy", "default", "session"])
   let policy = vault.appendingPathComponent("ssh-timeout.json")
   for value in ["1", "2", "5", "10", "30"] {
-    try run(app, ["ssh", "timeout", value])
+    try run(app, ["policy", "timeout", value, "--ssh"])
     let before = try Data(contentsOf: policy)
-    try run(app, ["ssh", "lock"])
+    try run(app, ["lock", "ssh"])
     guard try Data(contentsOf: policy) != before else { throw TestFailure("Revocation failed") }
-    let status = try run(app, ["ssh", "timeout"])
+    let status = try run(app, ["policy", "timeout", "--ssh"])
     guard String(decoding: status, as: UTF8.self).contains(" " + value + " min ") else {
       throw TestFailure("Interval changed")
     }
   }
   for arg in ["0", "-1", "3", "11", "31", "5m"] {
-    try run(app, ["ssh", "timeout", arg], ok: false)
+    try run(app, ["policy", "timeout", arg, "--ssh"], ok: false)
   }
   for algorithm in ["mldsa44-ed25519", "ecdsa"] {
-    try run(app, ["ssh", "generate", algorithm])
-    try run(app, ["ssh", "generate", algorithm], ok: false)
+    try run(app, ["ssh", "local-new", algorithm])
+    try run(app, ["ssh", "local-new", algorithm], ok: false)
     try run((bundled ? temp : vault).appendingPathComponent("askpass").path, [], ok: false)
     let agent = try start(app, ["ssh", "serve-local"])
     do {
@@ -176,27 +177,27 @@ func integration() throws {
     ("mldsa44-ed25519", 0),
   ] {
     let name = "demo-" + kind + String(size)
-    let args = ["keys", "ssh", name, kind, String(size)]
+    let args = ["ssh", "new", name, kind, String(size)]
     guard try run(app, args) == Data(("named:" + name + "\n").utf8) else {
       throw TestFailure("Missing named key receipt")
     }
     try run(app, args, ok: false)
-    try run(app, ["keys", "check", "named:" + name])
+    try run(app, ["enclave", "check", "named:" + name])
     if kind == "rsa" {
-      try run(app, ["policy", "set", "named", name, "session"])
-      let row = try run(app, ["policy", "list"])
+      try run(app, ["policy", "named:" + name, "l1"])
+      let row = try run(app, ["policy", "ls", "--plain"])
       guard
         String(decoding: row, as: UTF8.self).split(separator: "\n").contains(where: {
-          $0.hasPrefix("named " + name + " · ") && $0.hasSuffix("L1 session")
+          $0.contains("\t" + name + "\t") && $0.contains("L1 session")
         })
       else { throw TestFailure("RSA session policy") }
     }
-    let pub = try run(app, ["keys", "public", "named:" + name])
+    let pub = try run(app, ["pub", "named:" + name])
     try pub.write(to: temp.appendingPathComponent("named.pub"))
-    sock = String(decoding: try run(app, ["keys", "socket", name]), as: UTF8.self)
+    sock = String(decoding: try run(app, ["ssh", "socket", name]), as: UTF8.self)
       .trimmingCharacters(in: .newlines)
     guard sock.hasPrefix(vault.path + "/n-") else { throw TestFailure("Named socket path") }
-    let server = try start(app, ["keys", "serve", name])
+    let server = try start(app, ["ssh", "serve-named", name])
     defer {
       if server.isRunning { kill(server.processIdentifier, SIGTERM) }
       server.waitUntilExit()
@@ -206,26 +207,26 @@ func integration() throws {
       usleep(10000)
     }
     try run("/usr/bin/ssh-add", ["-T", "named.pub"])
-    try run(app, ["policy", "set", "named", name, "deny"])
-    let policyRows = String(decoding: try run(app, ["policy", "list"]), as: UTF8.self)
+    try run(app, ["policy", "named:" + name, "l3"])
+    let policyRows = String(decoding: try run(app, ["policy", "ls", "--plain"]), as: UTF8.self)
     guard
       policyRows.split(separator: "\n").contains(where: {
-        $0.hasPrefix("named " + name + " · ") && $0.hasSuffix("L3 deny")
+        $0.contains("\t" + name + "\t") && $0.contains("L3 deny")
       })
     else { throw TestFailure("Policy list omitted named key") }
     try run("/usr/bin/ssh-add", ["-T", "named.pub"], ok: false)
-    guard try run(app, ["keys", "public", "named:" + name]) == pub else {
+    guard try run(app, ["pub", "named:" + name]) == pub else {
       throw TestFailure("Public key changed under deny")
     }
     print("PASS · named " + name)
   }
   do {
     let name = "demo-ed255190"
-    try run(app, ["policy", "reset", "named", name])
+    try run(app, ["policy", "named:" + name, "--reset"])
     try run(app, ["_service", "prepare", "ssh", "named:" + name])
     try run(app, ["_service", "prepare", "ssh", "job:unknown"], ok: false)
     sock = vault.appendingPathComponent("agent.sock").path
-    try run(app, ["keys", "public", "named:" + name]).write(
+    try run(app, ["pub", "named:" + name]).write(
       to: temp.appendingPathComponent("named.pub"))
     let service = try start(app, ["_service", "run", "ssh"])
     defer {
@@ -243,7 +244,7 @@ func integration() throws {
     print("PASS · SSH background service with a named key")
   }
   let namedItems =
-    try JSONSerialization.jsonObject(with: run(app, ["keys", "list"])) as? [String: Any]
+    try JSONSerialization.jsonObject(with: run(app, ["ls", "--json"])) as? [String: Any]
   guard
     let named = (namedItems?["keys"] as? [[String: Any]])?.first(where: {
       $0["id"] as? String == "named:demo-rsa2048"
@@ -265,13 +266,13 @@ func integration() throws {
   let exportFile = temp.appendingPathComponent("export-test")
   let plain = ["_export", "plaintext", "named:demo-rsa2048", fingerprint, exportFile.path]
   try run(app, plain + ["EXPORT PLAINTEXT"], ok: false)  // L3
-  try run(app, ["policy", "set", "named", "demo-rsa2048", "always"])
+  try run(app, ["policy", "named:demo-rsa2048", "l2"])
   try run(app, plain + ["wrong"], ok: false)
   guard !fm.fileExists(atPath: exportFile.path) else { throw TestFailure("Unexpected export") }
   try run(app, plain + ["EXPORT PLAINTEXT"])
   try run(app, plain + ["EXPORT PLAINTEXT"], ok: false)
   let checkPublic = try run("/usr/bin/ssh-keygen", ["-y", "-P", "", "-f", exportFile.path])
-  let publicRSA = try run(app, ["keys", "public", "named:demo-rsa2048"])
+  let publicRSA = try run(app, ["pub", "named:demo-rsa2048"])
   guard
     checkPublic.split(separator: 32).prefix(2).elementsEqual(
       publicRSA.split(separator: 32).prefix(2)),
@@ -317,7 +318,7 @@ func integration() throws {
   try run(app, ["_delete", "named:demo-rsa2048", fingerprint], ok: false)
   try Data().write(to: allow)
   try run(app, ["_delete", "named:demo-rsa2048", fingerprint])
-  try run(app, ["keys", "public", "named:demo-rsa2048"], ok: false)
+  try run(app, ["pub", "named:demo-rsa2048"], ok: false)
   print("PASS · RSA L1 and confirmed removal")
   try run(app, ["_service", "prepare", "gpg"])
   let config = vault.appendingPathComponent("gpg/gpg-agent.conf")
@@ -332,7 +333,7 @@ func integration() throws {
   }
   try gpg(["--homedir", "unused", "--list-keys"], ok: false)
   let primaryReceipt = try run(
-    app, ["keys", "gpg", "Test <test@example.invalid>", "brainpoolP512r1", "0", "cert,sign", "1d"])
+    app, ["gpg", "new", "Test <test@example.invalid>", "brainpoolP512r1", "0", "cert,sign", "1d"])
   let listing = String(decoding: try gpg(["--with-colons", "--list-keys"]), as: UTF8.self)
   guard
     let fp = listing.split(separator: "\n").first(where: { $0.hasPrefix("fpr:") })?.split(
@@ -342,20 +343,20 @@ func integration() throws {
   guard primaryReceipt == Data(("gpg:" + fp + "\n").utf8) else {
     throw TestFailure("Primary receipt")
   }
-  let subReceipt = try run(app, ["keys", "subkey", String(fp), "ky1024_bp512", "0", "encr", "1d"])
+  let subReceipt = try run(app, ["gpg", "subkey", String(fp), "ky1024_bp512", "0", "encr", "1d"])
   let inventory =
-    try JSONSerialization.jsonObject(with: run(app, ["keys", "list"])) as? [String: Any]
+    try JSONSerialization.jsonObject(with: run(app, ["ls", "--json"])) as? [String: Any]
   let items = (inventory?["keys"] as? [[String: Any]])?.filter {
     $0["provider"] as? String == "gpg"
   }
   guard let items, items.count == 2, items[1]["parent"] as? String == String(fp),
     let id = items[1]["id"] as? String, subReceipt == Data((id + "\n").utf8),
-    try run(app, ["keys", "public", id]).starts(
+    try run(app, ["pub", id]).starts(
       with: Data("-----BEGIN PGP PUBLIC KEY BLOCK-----".utf8))
   else { throw TestFailure("GPG inventory or public certificate failed") }
-  try run(app, ["keys", "subkey", String(fp), "ky1024_bp512", "0", "sign", "1d"], ok: false)
-  try run(app, ["keys", "ssh", "../outside", "ed25519", "0"], ok: false)
-  try run(app, ["keys", "enclave", "unsafe", "unknown"], ok: false)
+  try run(app, ["gpg", "subkey", String(fp), "ky1024_bp512", "0", "sign", "1d"], ok: false)
+  try run(app, ["ssh", "new", "../outside", "ed25519", "0"], ok: false)
+  try run(app, ["enclave", "new", "unsafe", "unknown"], ok: false)
   let data = Data("temporary message".utf8)
   try data.write(to: temp.appendingPathComponent("message"))
   try gpg(["-r", String(fp), "-o", "msg.gpg", "--sign", "--encrypt", "message"])
@@ -377,14 +378,14 @@ func integration() throws {
   print("PASS · GnuPG")
   let gpgPolicy = vault.appendingPathComponent("gpg-timeout.json")
   for n in ["1", "2", "5", "10", "30"] {
-    try run(app, ["gpg", "timeout", n])
+    try run(app, ["policy", "timeout", n, "--gpg"])
     let before = try Data(contentsOf: gpgPolicy)
-    try run(app, ["gpg", "lock"])
+    try run(app, ["lock", "gpg"])
     guard try Data(contentsOf: gpgPolicy) != before else {
       throw TestFailure("GPG revocation failed")
     }
   }
-  try run(app, ["gpg", "timeout", "11"], ok: false)
+  try run(app, ["policy", "timeout", "11", "--gpg"], ok: false)
   let agent = try start(app, ["_service", "run", "gpg"])
   defer {
     if agent.isRunning { kill(agent.processIdentifier, SIGTERM) }
@@ -410,20 +411,20 @@ func integration() throws {
     separator: "\n"
   ).filter { $0.hasPrefix("fpr:") }.map { String($0.split(separator: ":").last!) }
   guard fprs.count == 2 else { throw TestFailure("Expected two GPG fingerprints") }
-  try run(app, ["policy", "set", "gpg", fprs[1], "auto", "persistent"], ok: false)
-  try run(app, ["policy", "set", "gpg", fprs[1], "deny"])
+  try run(app, ["policy", "gpg:" + fprs[1], "l0", "--persistent"], ok: false)
+  try run(app, ["policy", "gpg:" + fprs[1], "l3"])
   guard try gpg(decrypt, ok: false).isEmpty else { throw TestFailure("L3 decrypted") }
   try gpg(["--detach-sign", "-o", "separate.sig", "message"])
-  try run(app, ["policy", "set", "gpg", fprs[0], "deny"])
+  try run(app, ["policy", "gpg:" + fprs[0], "l3"])
   try gpg(["--detach-sign", "-o", "blocked.sig", "message"], ok: false)
   try gpg(["--verify", "separate.sig", "message"])
-  try run(app, ["policy", "reset", "gpg", fprs[1]])
+  try run(app, ["policy", "gpg:" + fprs[1], "--reset"])
   guard try gpg(decrypt) == data else { throw TestFailure("Subkey reset failed") }
   print("PASS · GPG proxy and per-key policies")
-  let catalog = String(decoding: try run(app, ["keys", "catalog"]), as: UTF8.self)
+  let catalog = String(decoding: try run(app, ["ls", "--json"]), as: UTF8.self)
   if catalog.contains("ietf27") {
     try run(
-      app, ["keys", "gpg", "Format <format@example.invalid>", "ietf27", "0", "cert,sign", "1d"])
+      app, ["gpg", "new", "Format <format@example.invalid>", "ietf27", "0", "cert,sign", "1d"])
     let table = String(
       decoding: try gpg(["--allow-9980", "--with-colons", "--list-keys", "format@example.invalid"]),
       as: UTF8.self)
@@ -432,7 +433,7 @@ func integration() throws {
         separator: ":"
       ).last
     else { throw TestFailure("RFC primary") }
-    try run(app, ["keys", "subkey", String(owner), "mlk768", "0", "encr", "1d"])
+    try run(app, ["gpg", "subkey", String(owner), "mlk768", "0", "encr", "1d"])
     try gpg([
       "--allow-9980", "-u", String(owner), "-r", String(owner), "-o", "rfc.gpg", "--sign",
       "--encrypt", "message",
@@ -442,13 +443,13 @@ func integration() throws {
     }
     print("PASS · GnuPG RFC 9580/9980")
   }
-  try run(app, ["policy", "reset", "gpg", fprs[0]])
+  try run(app, ["policy", "gpg:" + fprs[0], "--reset"])
   try portable(app, "save", "", "selected.skalibrary", scope: ["local", "gpg:" + fprs[1], fprs[1]])
   try run(
     app, ["_export", "plaintext", "gpg:" + fprs[1], fprs[1], "not-created", "EXPORT PLAINTEXT"],
     ok: false)
   print("PASS · selected GPG database export")
-  let beforeInspection = try run(app, ["keys", "list"])
+  let beforeInspection = try run(app, ["ls", "--json"])
   for (archive, expected) in [("rsa", fingerprint), ("selected", fprs[1])] {
     let result = try portable(app, "inspect", "", archive + ".skalibrary")
     guard let report = try JSONSerialization.jsonObject(with: result) as? [String: Any],
@@ -464,7 +465,7 @@ func integration() throws {
   try fm.removeItem(at: allow)
   try portable(app, "inspect", "", "rsa.skalibrary", ok: false)
   try Data().write(to: allow)
-  guard try run(app, ["keys", "list"]) == beforeInspection else {
+  guard try run(app, ["ls", "--json"]) == beforeInspection else {
     throw TestFailure("Inspection modified inventory")
   }
   print("PASS · read-only SSH and GPG backup inspection, damaged archive and denied approval")
@@ -483,7 +484,7 @@ func integration() throws {
     try Data().write(to: restoreVault.appendingPathComponent("fixture-approved"))
     try portable(restore.path, "restore", "RESTORE BACKUP", archive + ".skalibrary")
     let restored =
-      try JSONSerialization.jsonObject(with: run(restore.path, ["keys", "list"])) as? [String: Any]
+      try JSONSerialization.jsonObject(with: run(restore.path, ["ls", "--json"])) as? [String: Any]
     guard let list = restored?["keys"] as? [[String: Any]] else {
       throw TestFailure("No restored keys")
     }
@@ -491,7 +492,7 @@ func integration() throws {
       guard list.count == 1, list[0]["fingerprint"] as? String == fingerprint else {
         throw TestFailure("RSA archive scope")
       }
-      try run(restore.path, ["keys", "check", "named:demo-rsa2048"])
+      try run(restore.path, ["enclave", "check", "named:demo-rsa2048"])
     } else {
       let privateKeys = list.filter { ($0["hasPrivateMaterial"] as? Bool) == true }
       guard privateKeys.count == 1, privateKeys[0]["fingerprint"] as? String == fprs[1],
@@ -502,7 +503,7 @@ func integration() throws {
   print("PASS · isolated per-key restore, RSA pair verification and GPG subkey decryption")
   try portable(app, "save", "EXPORT PORTABLE", ok: false)
   for name in ["demo-ecdsa256", "demo-ecdsa384", "demo-ecdsa521", "demo-mldsa44-ed255190"] {
-    try run(app, ["policy", "reset", "named", name])
+    try run(app, ["policy", "named:" + name, "--reset"])
   }
   try portable(app, "save", "", "local-full.skalibrary", scope: ["local"])
   try portable(app, "inspect", "", "local-full.skalibrary")
@@ -540,7 +541,7 @@ func integration() throws {
   try Data().write(to: newVault.appendingPathComponent("fixture-approved"))
   try portable(newTool, "restore", "RESTORE BACKUP")
   let newInventory =
-    try JSONSerialization.jsonObject(with: run(newTool, ["keys", "list"])) as? [String: Any]
+    try JSONSerialization.jsonObject(with: run(newTool, ["ls", "--json"])) as? [String: Any]
   guard let rows = newInventory?["keys"] as? [[String: Any]],
     rows.compactMap({ $0["fingerprint"] as? String }).sorted() == checked?["privateKeys"]
       as? [String],
@@ -556,7 +557,7 @@ func integration() throws {
       "message",
     ])
   try gpg(["--verify", "moved.sig", "message"])
-  try run(newTool, ["keys", "check", "named:demo-ed255190"])
+  try run(newTool, ["enclave", "check", "named:demo-ed255190"])
   print(
     "PASS · encrypted transfer, authentication, tamper rejection, empty restore, rebind and sign/decrypt"
   )
@@ -572,11 +573,11 @@ func integration() throws {
   try run(newTool, ["_rotation", "check"] + old + replacement + [""])
   try run(newTool, ["_rotation", "retire"] + old + replacement + ["wrong"], ok: false)
   try run(newTool, ["_rotation", "retire"] + old + replacement + ["RETIRE " + old[1].suffix(8)])
-  try run(newTool, ["keys", "check", old[0]], ok: false)
-  try run(newTool, ["keys", "public", old[0]])
-  try run(newTool, ["keys", "check", replacement[0]])
+  try run(newTool, ["enclave", "check", old[0]], ok: false)
+  try run(newTool, ["pub", old[0]])
+  try run(newTool, ["enclave", "check", replacement[0]])
   print("PASS · rotation rejects same key, verifies a new signature and retires only the original")
-  let extra = try run(newTool, ["keys", "subkey", fprs[0], "cv25519", "0", "encr", "1y"])
+  let extra = try run(newTool, ["gpg", "subkey", fprs[0], "cv25519", "0", "encr", "1y"])
   let extraID = String(decoding: extra, as: UTF8.self).trimmingCharacters(in: .newlines)
   let nextFP = String(extraID.dropFirst(4))
   let verified = try run(
@@ -612,7 +613,7 @@ func integration() throws {
   }
   func revoked(_ index: Int) throws -> Bool {
     let table =
-      try JSONSerialization.jsonObject(with: run(app, ["keys", "list"])) as? [String: Any]
+      try JSONSerialization.jsonObject(with: run(app, ["ls", "--json"])) as? [String: Any]
     let rows = table?["keys"] as? [[String: Any]]
     guard let row = rows?.first(where: { $0["fingerprint"] as? String == fprs[index] }),
       let value = row["revoked"] as? Bool
@@ -654,14 +655,14 @@ func integration() throws {
     throw TestFailure("Primary revocation or historical decryption")
   }
   try gpg(["-u", fprs[0] + "!", "--detach-sign", "-o", "revoked.sig", "message"], ok: false)
-  try run(app, ["keys", "subkey", fprs[0], "ed25519", "0", "sign", "1d"], ok: false)
+  try run(app, ["gpg", "subkey", fprs[0], "ed25519", "0", "sign", "1d"], ok: false)
   print("PASS · primary revocation, signing blocked and ciphertext preserved")
   try run(app, ["_delete", "gpg:" + fprs[0], fprs[0]], ok: false)
   try run(app, ["_delete", "gpg:" + fprs[1], fprs[1]])
-  try run(app, ["keys", "public", "gpg:" + fprs[0]])
-  try run(app, ["keys", "public", "gpg:" + fprs[1]], ok: false)
+  try run(app, ["pub", "gpg:" + fprs[0]])
+  try run(app, ["pub", "gpg:" + fprs[1]], ok: false)
   try run(app, ["_delete", "gpg:" + fprs[0], fprs[0]])
-  try run(app, ["keys", "public", "gpg:" + fprs[0]], ok: false)
+  try run(app, ["pub", "gpg:" + fprs[0]], ok: false)
   print("PASS · subkey-only and primary removal")
 
   // v1.4.0 Regression 1: Unified SSH agent ("all") hot-reload + PEM/PKCS#8 formats + live sign/delete
@@ -677,15 +678,15 @@ func integration() throws {
   }
   guard fm.fileExists(atPath: sock) else { throw TestFailure("Unified SSH socket not ready") }
   // Generate PEM and PKCS#8 named SSH keys WHILE unified SSH service is running (no restart).
-  try run(app, ["keys", "ssh", "hot-pem", "rsa", "2048", "pem"])
-  try run(app, ["keys", "ssh", "hot-p8", "ecdsa", "256", "pkcs8"])
+  try run(app, ["ssh", "new", "hot-pem", "rsa", "2048", "--format", "pem"])
+  try run(app, ["ssh", "new", "hot-p8", "ecdsa", "256", "--format", "pkcs8"])
   let liveListed = String(decoding: try run("/usr/bin/ssh-add", ["-L"]), as: UTF8.self)
   guard liveListed.contains("hot-pem") && liveListed.contains("hot-p8") else {
     throw TestFailure("Unified SSH agent did not hot-reload new keys: " + liveListed)
   }
   // Live sign via unified socket using hot-reloaded PEM key.
   let hotPub = temp.appendingPathComponent("hot-pem.pub")
-  try run(app, ["keys", "public", "named:hot-pem"]).write(to: hotPub)
+  try run(app, ["pub", "hot-pem"]).write(to: hotPub)
   let hotMsg = temp.appendingPathComponent("hot-msg.txt")
   try Data("unified-hot-reload\n".utf8).write(to: hotMsg)
   try run("/usr/bin/ssh-keygen", ["-Y", "sign", "-f", hotPub.path, "-n", "file", hotMsg.path])
@@ -693,7 +694,7 @@ func integration() throws {
   let expPem = temp.appendingPathComponent("exp-rsa.pem")
   let expP8 = temp.appendingPathComponent("exp-ec.p8.pem")
   let invHot =
-    try JSONSerialization.jsonObject(with: run(app, ["keys", "list"])) as? [String: Any]
+    try JSONSerialization.jsonObject(with: run(app, ["ls", "--json"])) as? [String: Any]
   let hotKeys = invHot?["keys"] as? [[String: Any]] ?? []
   guard
     let pemFP = hotKeys.first(where: { $0["id"] as? String == "named:hot-pem" })?["fingerprint"]

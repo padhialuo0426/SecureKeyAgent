@@ -18,10 +18,10 @@ import Testing
   #expect(Catalog.gpg.filter(\.pq).allSatisfy { $0.roles == ["encr"] })
   #expect(Catalog.ssh.filter(\.external).count == 2)
   #expect(Catalog.enclave.count == 6)
-  #expect(Completion.options(["keys", "enclave", "test"]) == Catalog.enclave.map(\.id))
-  #expect(Completion.options(["keys", "subkey", "test", "ky1024_bp512", "0"]) == ["encr"])
-  #expect(!Completion.options(["keys", "gpg", "test"]).contains("cv25519"))
-  #expect(Set(ManagerLanguage.allCases.map { Help.render("keys", language: $0) }).count == 5)
+  #expect(Completion.options(["enclave", "new", "test"]) == Catalog.enclave.map(\.id))
+  #expect(Completion.options(["gpg", "subkey", "test", "ky1024_bp512", "0"]) == ["encr"])
+  #expect(!Completion.options(["gpg", "new", "test"]).contains("cv25519"))
+  #expect(Set(ManagerLanguage.allCases.map { Help.render("enclave", language: $0) }).count == 5)
 }
 @Test func hardwarePolicyAndInvalidArguments() throws {
   for id in ["named/test", "enclave/test"] {
@@ -32,15 +32,19 @@ import Testing
   }
   #expect(throws: Failure.self) { try NamedSSH.directory("../bad") }
   #expect(throws: Failure.self) { try EnclaveKey.url("-flag") }
-  for a in [
-    ["gpg", "--no-tty", "rsa", "4096", "cert", "1d"],
-    ["gpg", "demo", "cv25519", "0", "cert", "1d"],
-    ["gpg", "demo", "ed25519", "0", "sign", "1d"],
-    ["gpg", "demo", "nistp256", "0", "cert,encr", "1d"],
-    ["gpg", "demo", "ed25519", "0", "cert", "--help"],
-    ["subkey", "test", "ky1024_bp512", "0", "auth", "1d"],
-    ["subkey", "test", "ed448", "0", "cert", "1d"],
-  ] { #expect(throws: Failure.self) { try KeyManagerCLI.main(a) } }
+  for (uid, alg, bits, role, exp, sub) in [
+    ("--no-tty", "rsa", 4096, "cert", "1d", false),
+    ("demo", "cv25519", 0, "cert", "1d", false),
+    ("demo", "ed25519", 0, "sign", "1d", false),
+    ("demo", "nistp256", 0, "cert,encr", "1d", false),
+    ("demo", "ed25519", 0, "cert", "--help", false),
+    ("test", "ky1024_bp512", 0, "auth", "1d", true),
+    ("test", "ed448", 0, "cert", "1d", true),
+  ] {
+    #expect(throws: Failure.self) {
+      _ = try ManagedGPG.generate(uid, algorithm: alg, bits: bits, role: role, expiry: exp, sub: sub)
+    }
+  }
 }
 
 @Test func separateBuildLocations() {
@@ -63,8 +67,8 @@ import Testing
 @Test func usefulInventoryDiagnostics() {
   let error: Error = Failure("Keychain entry unreadable")
   #expect(error.localizedDescription == "Keychain entry unreadable")
-  #expect(Completion.options(["keys", "gpg", "demo", "rsa", "4096"]).contains("cert,encr"))
-  #expect(!Completion.options(["keys", "gpg", "demo", "ed25519", "0"]).contains("cert,encr"))
+  #expect(Completion.options(["gpg", "new", "demo", "rsa", "4096"]).contains("cert,encr"))
+  #expect(!Completion.options(["gpg", "new", "demo", "ed25519", "0"]).contains("cert,encr"))
 }
 
 @Test func localArchivesContainKeysButNotGrantsOrRuntimeFiles() {

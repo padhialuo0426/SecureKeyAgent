@@ -92,7 +92,7 @@ enum Backend {
     let bundle = Bundle.main.bundleURL
     return bundle.pathExtension == "app"
       ? bundle.appendingPathComponent("Contents/Helpers/" + ManagerBuild.helper)
-      : bundle.appendingPathComponent("ska")
+      : bundle.appendingPathComponent("SecureKeyAgent")
   }
   static func checkedTool() throws -> URL {
     let url = tool
@@ -289,9 +289,10 @@ struct Draft: Identifiable {
       do { try await operation() } catch { problem = error.localizedDescription }
     }
   }
+  @ObservationIgnored private var silentRefreshTask: Task<Void, Never>?
   func update() async throws {
     do {
-      let data = try await call(["keys", "list"])
+      let data = try await call(["ls", "--json"])
       var result = try JSONDecoder().decode(Inventory.self, from: data)
       let temporary = await hardware.active()
       for i in result.keys.indices
@@ -306,6 +307,29 @@ struct Draft: Identifiable {
     }
   }
   func refresh() { run { try await self.update() } }
+  func refreshSilently() {
+    guard !busy else { return }
+    silentRefreshTask?.cancel()
+    silentRefreshTask = Task {
+      do {
+        let data = try await self.call(["ls", "--json"])
+        guard !Task.isCancelled else { return }
+        var result = try JSONDecoder().decode(Inventory.self, from: data)
+        let temporary = await self.hardware.active()
+        for i in result.keys.indices
+        where result.keys[i].provider == .enclave
+          && temporary.contains(result.keys[i].fingerprint)
+        {
+          result.keys[i].level = "auto"
+          result.keys[i].temporaryGrant = true
+        }
+        guard !Task.isCancelled, !self.busy else { return }
+        self.inventory = result
+      } catch {
+        // Silent background sync must never interrupt active UI or wipe displayed keys.
+      }
+    }
+  }
   private func reloadAfterChange() async throws {
     do { try await update() } catch {
       let text = tr(
@@ -320,7 +344,7 @@ struct Draft: Identifiable {
     let rotating = draft?.rotating
     draft = nil
     run {
-      let reply = try await self.call(["keys"] + arguments)
+      let reply = try await self.call(arguments)
       let id = String(decoding: reply, as: UTF8.self).trimmingCharacters(in: .newlines)
       try await self.reloadAfterChange()
       guard let added = self.keys.first(where: { $0.id == id }) else {
@@ -374,7 +398,7 @@ struct Draft: Identifiable {
     if key.provider == .enclave && key.level == "auto" {
       useHardware(key, command: ["check"])
     } else {
-      perform(["keys", "check", key.id])
+      perform(["enclave", "check", key.id])
     }
   }
   func importSSH(name: String, path: String, passphrase: String?) {
@@ -408,8 +432,7 @@ struct Draft: Identifiable {
   }
   func lockAll() {
     run {
-      _ = try? await self.call(["ssh", "lock"])
-      _ = try? await self.call(["gpg", "lock"])
+      _ = try? await self.call(["lock", "all"])
       await self.hardware.closeAll()
       try await self.reloadAfterChange()
       self.notice = tr(
@@ -448,8 +471,7 @@ struct Draft: Identifiable {
   }
   func copyPublic(_ key: KeyInfo) {
     run {
-      let args = key.supportsEnclaveSSH ? ["keys", "ssh-public", key.id] : ["keys", "public", key.id]
-      let data = try await self.call(args)
+      let data = try await self.call(["pub", key.id])
       guard let text = String(data: data, encoding: .utf8), !text.isEmpty else {
         throw RequestError("Public key is not text")
       }
@@ -465,8 +487,7 @@ struct Draft: Identifiable {
       return
     }
     run {
-      let args = key.supportsEnclaveSSH ? ["keys", "ssh-public", key.id] : ["keys", "public", key.id]
-      let data = try await self.call(args)
+      let data = try await self.call(["pub", key.id])
       guard let text = String(data: data, encoding: .utf8),
         let commands = GitConfig.commands(for: key, publicKey: text)
       else {
@@ -501,7 +522,8 @@ struct Draft: Identifiable {
       ? String((key.parent ?? key.fingerprint).suffix(16)) + ".asc" : key.name + ".pub"
     guard panel.runModal() == .OK, let url = panel.url else { return }
     run {
-      let data = try await self.call(["keys", "public", key.id])
+      let args = key.provider == .enclave ? ["pub", key.id, "--raw"] : ["pub", key.id]
+      let data = try await self.call(args)
       try data.write(to: url, options: .atomic)
       self.notice = tr("Public key saved", "公钥已保存", "已儲存公開金鑰", "公開鍵を保存しました", "공개 키 저장됨")
     }
@@ -518,15 +540,7 @@ struct Draft: Identifiable {
       useHardware(key, command: ["sign", source.path, url.path])
       return
     }
-    if key.protection == "native" {
-      let directory = ManagerBuild.directory(
-        home: .homeDirectory, binary: Backend.tool)
-      let pub = directory.appendingPathComponent("signing.pub")
-      perform(
-        sign ? ["sign", source.path, url.path] : ["verify", pub.path, source.path, url.path])
-    } else {
-      perform(["keys", sign ? "sign" : "verify", key.name, source.path, url.path])
-    }
+    perform(["enclave", sign ? "sign" : "verify", key.id, source.path, url.path])
   }
 }
 

@@ -2,6 +2,10 @@
 import Darwin
 import Foundation
 
+#if canImport(KeyModel)
+  import KeyModel
+#endif
+
 enum SSHImport {
   // The only accepted source is an explicitly named regular file owned by this user.
   static func withFile<T>(
@@ -145,6 +149,7 @@ enum SSHImport {
           try importWith(nil)
         }
       try SSHKeychain.insert(record)
+      VaultNotifier.post()
       let id = record.identity
       out("Imported \(id.name) \(id.algorithm) \(id.fingerprint)")
     }
@@ -201,31 +206,80 @@ enum SSHImport {
       guard let session = TerminalSession.identify(getpid()) else { exit(1) }
       out(session.tag)
     case "_mux" where args.count == 3:
-      // A multiplexed connection cannot enforce a fresh key authorization.
-      // Existing Match exec configurations must fail closed without touching a master.
       exit(1)
-    case "timeout" where args.count <= 2: try SigningWindow.configure(args.dropFirst().first)
-    case "lock" where args.count == 1: try SigningWindow.revoke()
     case "export" where args.count == 4 && args[2] == "--output":
       try SSHExport.export(name: args[1], path: args[3])
-    case "import" where args.count == 3: try add(args[1], path: args[2])
+    case "import" where args.count == 3:
+      try add(args[1], path: args[2])
     case "import" where args.count == 4 && args[3] == "--passphrase-stdin":
       try add(args[1], path: args[2], passphraseStdin: true)
-    case "list" where args.count == 1:
-      for name in try SSHKeychain.names() {
-        let id = try SSHKeychain.read(name).identity
-        out("\(id.name) \(id.algorithm) \(id.fingerprint)")
+    case "new" where (3...6).contains(args.count):
+      let name = args[1]
+      let kind = args[2]
+      var size = 0
+      var format: KeyInfo.PrivateExportFormat = .openssh
+      var idx = 3
+      if idx < args.count && !args[idx].hasPrefix("-") {
+        guard let parsed = Int(args[idx]) else {
+          throw UsageError("Invalid bit size '\(args[idx])'", topic: "ssh")
+        }
+        size = parsed
+        idx += 1
       }
-    case "public" where args.count == 2: out(try SSHKeychain.read(args[1]).identity.line)
-    case "remove" where args.count == 3:
+      while idx < args.count {
+        if args[idx] == "--format", idx + 1 < args.count {
+          guard let parsed = KeyInfo.PrivateExportFormat(rawValue: args[idx + 1]) else {
+            throw UsageError("Unsupported format '\(args[idx + 1])' (use openssh, pem, or pkcs8)", topic: "ssh")
+          }
+          format = parsed
+          idx += 2
+        } else {
+          throw UsageError("Unknown option '\(args[idx])'", topic: "ssh")
+        }
+      }
+      try NamedSSH.create(name, kind: kind, bits: size, format: format)
+      VaultNotifier.post()
+      out("named:" + name)
+    case "rm" where args.count == 3:
       try secureDirectory(vault)
       try lock("ssh-mutate", wait: 2.0) { try SSHKeychain.remove(args[1], confirm: args[2]) }
+      VaultNotifier.post()
     case "serve":
       try serve(Array(args.dropFirst()))
+    case "serve-local" where args.count == 1:
+      try SSHAgent.serve()
+    case "local-new" where args.count == 2:
+      try SSHAgent.generate(args[1])
+      VaultNotifier.post()
+    case "serve-named" where args.count == 2:
+      try NamedSSH.serve(args[1])
+    case "socket" where args.count == 2:
+      _ = try NamedSSH.read(args[1])
+      out(NamedSSH.socket(args[1]))
+    case "job":
+      try jobMain(Array(args.dropFirst()))
     case "_sign" where args.count == 2 || args.count == 4:
       try ProcessSecurity.validateParent()
       try worker(args)
-    default: throw Failure(usage)
+    default:
+      throw UsageError("Unknown ssh subcommand '\(args.first ?? "")'", topic: "ssh")
+    }
+  }
+
+  private static func jobMain(_ args: [String]) throws {
+    switch args.first {
+    case "create" where args.count == 4 && args[2] == "--algorithm":
+      try AutomationJob.generate(args[1], kind: args[3])
+      VaultNotifier.post()
+    case "serve" where args.count == 2:
+      try AutomationJob.serve(args[1])
+    case "socket" where args.count == 2:
+      _ = try AutomationJob.read(args[1])
+      out(AutomationJob.socket(args[1]))
+    case "pub" where args.count == 2:
+      out(try AutomationJob.read(args[1]).line)
+    default:
+      throw UsageError("Invalid ssh job command", hint: "Usage: skamgr ssh job <create|serve|socket|pub> ...", topic: "ssh")
     }
   }
 

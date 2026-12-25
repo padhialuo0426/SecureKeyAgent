@@ -15,6 +15,7 @@ func policy() throws -> SecAccessControl {
   return acl
 }
 func authorize<T>(_ reason: String, _ operation: (LAContext) throws -> T) throws -> T {
+  TerminalStyle.notifyHardwareApprovalIfInteractive()
   let ctx = LAContext()
   defer { ctx.invalidate() }
   // The system supplies the caller name and “is trying to” prefix.

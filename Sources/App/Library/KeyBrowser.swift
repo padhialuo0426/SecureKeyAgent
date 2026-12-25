@@ -224,6 +224,67 @@ private struct NoSelectionView: View {
   }
 }
 
+enum KeyPolicyIndicator: Equatable {
+  case l0Temporary
+  case l0Persistent
+  case protected(String)
+  case blocked
+
+  static func forKey(_ key: KeyInfo) -> Self {
+    switch key.level {
+    case "auto":
+      return key.temporaryGrant == true ? .l0Temporary : .l0Persistent
+    case "deny":
+      return .blocked
+    default:
+      return .protected(key.level)
+    }
+  }
+
+  var symbolName: String {
+    switch self {
+    case .l0Temporary, .l0Persistent: "lock.open.fill"
+    case .protected: "lock.shield.fill"
+    case .blocked: "lock.fill"
+    }
+  }
+
+  var helpText: String {
+    switch self {
+    case .l0Temporary:
+      policyName("auto") + " · " + tr("Temporary", "临时", "暫時", "一時的", "임시")
+    case .l0Persistent:
+      policyName("auto") + " · " + tr("Persistent", "永久", "永久", "永続", "영구")
+    case .protected(let level):
+      policyName(level)
+    case .blocked:
+      policyName("deny")
+    }
+  }
+
+  func color(scheme: ColorScheme, contrast: ColorSchemeContrast) -> Color {
+    let dark = scheme == .dark
+    switch self {
+    case .l0Temporary:
+      return dark
+        ? Color(red: 1.0, green: 0.80, blue: 0.10)
+        : Color(red: 0.85, green: 0.55, blue: 0.0)
+    case .l0Persistent:
+      return dark
+        ? Color(red: 1.0, green: 0.30, blue: 0.28)
+        : Color(red: 0.88, green: 0.14, blue: 0.14)
+    case .protected:
+      return dark
+        ? Color(red: 0.24, green: 0.84, blue: 0.48)
+        : Color(red: 0.10, green: 0.64, blue: 0.32)
+    case .blocked:
+      return dark
+        ? Color(red: 0.62, green: 0.64, blue: 0.68)
+        : Color(red: 0.45, green: 0.47, blue: 0.52)
+    }
+  }
+}
+
 private struct KeyRow: View {
   let key: KeyInfo
   let scheme: ColorScheme
@@ -244,6 +305,7 @@ private struct KeyRow: View {
   }
 
   var body: some View {
+    let indicator = KeyPolicyIndicator.forKey(key)
     HStack(spacing: 10) {
       Emblem(provider: key.provider, size: 30)
         .overlay(alignment: .bottomTrailing) {
@@ -269,19 +331,11 @@ private struct KeyRow: View {
             .help(expiryStatus.title)
             .accessibilityLabel(expiryStatus.title)
         }
-        if key.level == "auto" {
-          Image(systemName: "lock.open.fill")
-            .font(.caption)
-            .foregroundStyle(Color.unattended(scheme: scheme, contrast: contrast))
-            .help(policyName("auto"))
-            .accessibilityLabel(policyName("auto"))
-        } else if key.level == "deny" {
-          Image(systemName: "lock.slash.fill")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .help(policyName("deny"))
-            .accessibilityLabel(policyName("deny"))
-        }
+        Image(systemName: indicator.symbolName)
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(indicator.color(scheme: scheme, contrast: contrast))
+          .help(indicator.helpText)
+          .accessibilityLabel(indicator.helpText)
       }
       .fixedSize()
     }

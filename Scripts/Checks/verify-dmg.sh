@@ -47,15 +47,18 @@ for agent in ssh gpg; do
   test "$(plutil -extract ProgramArguments.2 raw "$plist")" = "run"
   test "$(plutil -extract ProgramArguments.3 raw "$plist")" = "$agent"
 done
-for link in ska askpass named-askpass job-askpass pinentry; do
+for link in askpass named-askpass job-askpass pinentry; do
   test "$(readlink "$helpers/$link")" = skamgr
 done
-if [ -e "$helpers/secure-key-agent" ] || [ -L "$helpers/secure-key-agent" ]; then
-  echo "Legacy secure-key-agent symlink must not be bundled" >&2
-  exit 1
-fi
-test "$("$helpers/ska" vault-path)" = "$HOME/.local/share/secure-key-agent"
-"$helpers/ska" security-status
+for legacy in ska secure-key-agent; do
+  if [ -e "$helpers/$legacy" ] || [ -L "$helpers/$legacy" ]; then
+    echo "Legacy $legacy symlink must not be bundled" >&2
+    exit 1
+  fi
+done
+"$helpers/skamgr" --version | grep -q "1.4.2"
+test "$("$helpers/skamgr" doctor --vault-path)" = "$HOME/.local/share/secure-key-agent"
+"$helpers/skamgr" doctor --security-only
 for file in "$helpers/gpg" "$helpers/gpg-agent" "$app"/Contents/Frameworks/*.dylib; do
   codesign --verify --strict "$file"
   if otool -L "$file" | grep -E '^[[:space:]]+/(opt/homebrew|usr/local)/'; then exit 1; fi

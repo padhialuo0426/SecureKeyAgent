@@ -237,6 +237,7 @@ final class TemporaryGrants: @unchecked Sendable {
     if session == nil { try DesktopGrant.verifyParent(of: peer.pid) }
     try PolicyStore.check(rules)
     mutex.withLock { grants[key] = grant }
+    VaultNotifier.post()
     do { try c.sendPacket(Data([6]) + Data(key.utf8)) } catch {
       mutex.withLock { if grants[key] === grant { grants[key] = nil } }
       throw error
@@ -357,6 +358,7 @@ final class TemporaryGrants: @unchecked Sendable {
     if session == nil { try DesktopGrant.verifyParent(of: peer.pid) }
     try PolicyStore.check(rules)
     mutex.withLock { grants[key] = grant }
+    VaultNotifier.post()
     do { try c.sendPacket(Data([6]) + Data(key.utf8)) } catch {
       mutex.withLock { if grants[key] === grant { grants[key] = nil } }
       throw error

@@ -153,6 +153,7 @@ enum PolicyStore {
       }
     #endif
     try require(load() == policy, "Policy read-back mismatch")
+    VaultNotifier.post()
   }
 
   static func change(
@@ -194,6 +195,7 @@ enum PolicyStore {
     try PolicyFile.write(
       SigningWindow(minutes: ssh ? snapshot.sshMinutes : snapshot.gpgMinutes),
       to: ssh ? SigningWindow.file : GPGSettings.file)
+    VaultNotifier.post()
     let t = PromptLanguage.current.text
     out(
       ssh
@@ -251,23 +253,19 @@ enum PolicyConsent {
       return
     }
     let language = PromptLanguage.current
-    warn("\n⚠️  L0 AUTO · " + target)
+    warn(TerminalStyle.l0WarningBox(target: target, persistent: persistent, language: language))
+    let word = persistent ? "PERSISTENT" : "TEMPORARY"
+    let expected = "AUTO " + word
+    let phrase = persistent
+      ? TerminalStyle.boldRed(expected, color: TerminalStyle.stderrColor)
+      : TerminalStyle.boldYellow(expected, color: TerminalStyle.stderrColor)
     warn(
       language.text(
-        "Any local process with socket access may use this key without further approval.",
-        "能访问套接字的本机进程将无需确认即可使用该密钥。", "能存取通訊端的本機程序將無須確認即可使用此金鑰。",
-        "ソケットにアクセスできるプロセスは確認なしで鍵を使用できます。", "소켓에 접근할 수 있는 프로세스는 승인 없이 이 키를 사용할 수 있습니다."))
-    let word = persistent ? "PERSISTENT" : "TEMPORARY"
-    warn(
-      persistent
-        ? language.text(
-          "Persists across restarts. Lock does not disable this rule.", "跨重启有效，lock 不会停用此规则。",
-          "重新啟動後仍有效，lock 不會停用此規則。", "再起動後も有効。lock では停止しません。", "재시작 후에도 유지됩니다. lock으로 해제되지 않습니다.")
-        : language.text(
-          "Ends on lock or agent restart.", "手动锁定或重启代理后失效。", "手動鎖定或重啟代理後失效。", "ロックまたは再起動で終了。",
-          "잠금 또는 재시작 시 종료됩니다."))
-    let expected = "AUTO " + word
-    warn(language.text("Type ", "请输入 ", "請輸入 ", "入力してください：", "입력: ") + expected)
+        "Type \(phrase) to continue (Ctrl-C to cancel): ",
+        "请输入 \(phrase) 确认继续（Ctrl-C 取消）：",
+        "請輸入 \(phrase) 確認繼續（Ctrl-C 取消）：",
+        "続行するには \(phrase) と入力してください（Ctrl-C で中止）：",
+        "계속하려면 \(phrase) 입력(Ctrl-C로 취소): "))
     guard isatty(0) == 1 && isatty(2) == 1, readLine() == expected else {
       throw Failure("Canceled")
     }

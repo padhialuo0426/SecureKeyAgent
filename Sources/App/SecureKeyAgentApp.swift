@@ -83,6 +83,7 @@ struct LibraryView: View {
   @ViewState private var sidebarSelection = "all"
   @ViewState private var columnVisibility: NavigationSplitViewVisibility = .all
   @ViewState private var initialSidebarWidth: CGFloat
+  @ViewState private var vaultObserver: VaultChangeObserver?
   @Environment(\.openWindow) private var openWindow
   @Environment(\.openSettings) private var openSettings
   @Environment(\.scenePhase) private var scenePhase
@@ -258,9 +259,24 @@ struct LibraryView: View {
       UpdateCenter.shared.library = store
       if store.inventory == nil { store.refresh() }
       serviceMonitor.refresh()
+      if vaultObserver == nil {
+        let observer = VaultChangeObserver { [store, serviceMonitor] in
+          store.refreshSilently()
+          serviceMonitor.refresh()
+        }
+        observer.start()
+        vaultObserver = observer
+      }
+    }
+    .onDisappear {
+      vaultObserver?.stop()
+      vaultObserver = nil
     }
     .onChange(of: scenePhase) {
-      if scenePhase == .active { serviceMonitor.refresh() }
+      if scenePhase == .active {
+        store.refreshSilently()
+        serviceMonitor.refresh()
+      }
     }
     .onChange(of: UpdateCenter.shared.restoring) {
       if !UpdateCenter.shared.restoring {

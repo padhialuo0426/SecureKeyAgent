@@ -128,7 +128,7 @@ private func makeTempHome() throws -> URL {
     ShellIntegration.inspect(shell: .zsh, home: home, helpersFolder: helpers).completionState
       == .configured)
   let zshrc = try String(contentsOf: home.appendingPathComponent(".zshrc"), encoding: .utf8)
-  #expect(zshrc.contains("ska completion zsh"))
+  #expect(zshrc.contains("skamgr completion zsh"))
   try ShellIntegration.removeCompletion(shell: .zsh, home: home)
   #expect(
     ShellIntegration.inspect(shell: .zsh, home: home, helpersFolder: helpers).completionState

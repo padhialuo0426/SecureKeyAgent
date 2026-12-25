@@ -259,7 +259,10 @@ public enum ManagerBuild {
   #endif
   public static let identifier =
     production ? "local.SecureKeyAgent.manager" : "local.SecureKeyAgent.preview"
-  public static let helper = production ? "skamgr" : "ska"
+  public static let helper = "skamgr"
+  public static let version = "1.4.2"
+  public static let build = "19"
+  public static let vaultChangedNotification = identifier + ".vaultDidChange"
   public static let mainDirectory = ".local/share/secure-key-agent"
   public static let previewDirectory = "Library/Application Support/SecureKeyAgent Preview"
 

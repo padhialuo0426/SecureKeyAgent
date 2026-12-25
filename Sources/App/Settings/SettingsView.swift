@@ -152,11 +152,11 @@ private struct ShellSettingsTab: View {
             }
             Text(
               tr(
-                "Adds PATH (ska & bundled gpg), SSH_AUTH_SOCK, and GNUPGHOME in a managed block inside ~/\(selectedShell.envRelativePath).",
-                "在 ~/\(selectedShell.envRelativePath) 中以独立托管块写入 PATH（含 ska 与内置 gpg）、SSH_AUTH_SOCK 和 GNUPGHOME。",
-                "在 ~/\(selectedShell.envRelativePath) 中以獨立託管區塊寫入 PATH（含 ska 與內建 gpg）、SSH_AUTH_SOCK 與 GNUPGHOME。",
-                "~/\(selectedShell.envRelativePath) の管理ブロックに PATH（ska・同梱 gpg）、SSH_AUTH_SOCK、GNUPGHOME を設定します。",
-                "~/\(selectedShell.envRelativePath)의 관리 블록에 PATH(ska 및 내장 gpg), SSH_AUTH_SOCK, GNUPGHOME을 설정합니다.")
+                "Adds PATH (skamgr & bundled gpg), SSH_AUTH_SOCK, and GNUPGHOME in a managed block inside ~/\(selectedShell.envRelativePath).",
+                "在 ~/\(selectedShell.envRelativePath) 中以独立托管块写入 PATH（含 skamgr 与内置 gpg）、SSH_AUTH_SOCK 和 GNUPGHOME。",
+                "在 ~/\(selectedShell.envRelativePath) 中以獨立託管區塊寫入 PATH（含 skamgr 與內建 gpg）、SSH_AUTH_SOCK 與 GNUPGHOME。",
+                "~/\(selectedShell.envRelativePath) の管理ブロックに PATH（skamgr・同梱 gpg）、SSH_AUTH_SOCK、GNUPGHOME を設定します。",
+                "~/\(selectedShell.envRelativePath)의 관리 블록에 PATH(skamgr 및 내장 gpg), SSH_AUTH_SOCK, GNUPGHOME을 설정합니다.")
             )
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -286,11 +286,11 @@ private struct ShellSettingsTab: View {
               }
               Text(
                 tr(
-                  "Adds ska tab-completion inside a managed block in ~/.zshrc.",
-                  "在 ~/.zshrc 中以独立托管块开启 ska 命令 Tab 补全。",
-                  "在 ~/.zshrc 中以獨立託管區塊開啟 ska 命令 Tab 補全。",
-                  "~/.zshrc の管理ブロックに ska のタブ補完を追加します。",
-                  "~/.zshrc의 관리 블록에 ska 탭 자동 완성을 추가합니다.")
+                  "Adds skamgr tab-completion inside a managed block in ~/.zshrc.",
+                  "在 ~/.zshrc 中以独立托管块开启 skamgr 命令 Tab 补全。",
+                  "在 ~/.zshrc 中以獨立託管區塊開啟 skamgr 命令 Tab 補全。",
+                  "~/.zshrc の管理ブロックに skamgr のタブ補完を追加します。",
+                  "~/.zshrc의 관리 블록에 skamgr 탭 자동 완성을 추가합니다.")
               )
               .font(.callout)
               .foregroundStyle(.secondary)
@@ -523,7 +523,7 @@ private struct SecuritySettingsTab: View {
             guard !syncing, let current = store.inventory?.sshMinutes, sshMinutes != current else {
               return
             }
-            store.perform(["ssh", "timeout", String(sshMinutes)])
+            store.perform(["policy", "timeout", String(sshMinutes), "--ssh"])
           }
 
           Picker("GnuPG", selection: $gpgMinutes) {
@@ -536,7 +536,7 @@ private struct SecuritySettingsTab: View {
             guard !syncing, let current = store.inventory?.gpgMinutes, gpgMinutes != current else {
               return
             }
-            store.perform(["gpg", "timeout", String(gpgMinutes)])
+            store.perform(["policy", "timeout", String(gpgMinutes), "--gpg"])
           }
         }
       } else {

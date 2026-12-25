@@ -14,7 +14,7 @@ struct PolicyControl: View {
           }
           .menuStyle(.button)
           .menuIndicator(.hidden)
-          .buttonStyle(UnattendedMenuStyle())
+          .buttonStyle(UnattendedMenuStyle(persistent: key.temporaryGrant != true))
           .fixedSize()
           .accessibilityLabel(policyName("auto"))
           if key.provider == .enclave {
@@ -67,7 +67,7 @@ struct PolicyActions: View {
   let key: KeyInfo
   let store: Library
   var body: some View {
-    if let group = key.policyGroup, let name = key.policyName {
+    if let group = key.policyGroup, key.policyName != nil {
       Button(policyName("auto") + "…", systemImage: "lock.open.fill") {
         store.confirm(.temporary, key: key)
       }.disabled(key.isRevoked)
@@ -76,7 +76,7 @@ struct PolicyActions: View {
         ? ["deny"] : (key.supportsSession ? ["session", "always", "deny"] : ["always", "deny"])
       ForEach(levels, id: \.self) { level in
         Button {
-          store.perform(["policy", "set", group, name, level])
+          store.perform(["policy", key.id, level])
         } label: {
           if key.level == level {
             Label(policyName(level), systemImage: "checkmark")
@@ -88,7 +88,7 @@ struct PolicyActions: View {
       if group != "job" {
         Divider()
         Button(tr("Inherit default", "继承默认策略", "繼承預設政策", "既定値を継承", "기본값 상속")) {
-          store.perform(["policy", "reset", group, name])
+          store.perform(["policy", key.id, "--reset"])
         }
       }
     }
@@ -110,13 +110,27 @@ extension Color {
 // Style the menu button itself so macOS cannot replace the warning colors
 // with the standard bordered menu's foreground and disclosure indicator.
 private struct UnattendedMenuStyle: ButtonStyle {
+  let persistent: Bool
   @Environment(\.colorScheme) private var scheme
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.isEnabled) private var enabled
-  private var gold: Color { .unattended(scheme: scheme, contrast: contrast) }
+
+  private var accent: Color {
+    if persistent {
+      return scheme == .dark
+        ? Color(red: 1.0, green: 0.36, blue: 0.34)
+        : Color(red: 0.85, green: 0.14, blue: 0.14)
+    }
+    return scheme == .dark
+      ? Color(red: 1.0, green: 0.80, blue: 0.12)
+      : Color(red: 0.78, green: 0.50, blue: 0.0)
+  }
 
   private var fill: Color {
-    scheme == .dark
+    if persistent {
+      return Color.red.opacity(scheme == .dark ? 0.22 : 0.12)
+    }
+    return scheme == .dark
       ? Color(red: 0.25, green: 0.21, blue: 0.11)
       : Color(red: 1, green: 0.95, blue: 0.81)
   }
@@ -128,12 +142,12 @@ private struct UnattendedMenuStyle: ButtonStyle {
       Image(systemName: "chevron.down").font(.caption.weight(.semibold))
     }
     .font(.body.weight(.medium))
-    .foregroundStyle(enabled ? gold : Color.secondary)
+    .foregroundStyle(enabled ? accent : Color.secondary)
     .padding(.horizontal, 12).padding(.vertical, 6)
     .background(enabled ? fill : Color.secondary.opacity(0.12), in: Capsule())
     .overlay {
       Capsule().strokeBorder(
-        gold.opacity(contrast == .increased || configuration.isPressed ? 1 : 0.45))
+        accent.opacity(contrast == .increased || configuration.isPressed ? 1 : 0.45))
     }
     .scaleEffect(configuration.isPressed ? 0.98 : 1)
     .contentShape(Capsule())

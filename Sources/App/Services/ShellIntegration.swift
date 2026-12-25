@@ -126,8 +126,8 @@ enum ShellIntegration {
     guard shell == .zsh else { return nil }
     return [
       completionStart,
-      "if command -v ska >/dev/null 2>&1; then",
-      "  source <(ska completion zsh)",
+      "if command -v skamgr >/dev/null 2>&1; then",
+      "  source <(skamgr completion zsh)",
       "fi",
       completionEnd,
     ].joined(separator: "\n")

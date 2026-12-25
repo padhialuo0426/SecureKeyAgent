@@ -8,14 +8,22 @@
 - **GPG** 接入的是 SecureKeyAgent 独立的 OpenPGP 密钥环。第一次打开时可能需要初始化密钥环，正式使用前先确认主密钥和对应子密钥都已就绪。
 - **菜单栏图标与设置：** 在 **设置 → 通用** 里可以随时开关系统菜单栏托盘图标（查看服务状态、复制公钥、一键撤销全部临时授权）或切换界面语言；**设置 → 安全与策略** 可以调整默认访问级别和 SSH/GPG 的 L1 临时授权时长。
 
-## 终端集成与命令行 `ska`
+## 终端集成与命令行 `skamgr`
 
-在 **设置 → 终端集成** 中，应用会自动识别你的默认登录 Shell（支持 `zsh`、`bash`、`fish`），并以独立托管块（`# >>> SecureKeyAgent >>>`）一键写入或移除 `PATH`（内置 `ska` 与 `gpg`）、`SSH_AUTH_SOCK` 和 `GNUPGHOME`；使用 `zsh` 时还可以按需开启 `~/.zshrc` 的 `ska` 命令 Tab 补全。
+在 **设置 → 终端集成** 中，应用会自动识别你的默认登录 Shell（支持 `zsh`、`bash`、`fish`），并以独立托管块（`# >>> SecureKeyAgent >>>`）一键写入或移除 `PATH`（内置 `skamgr` 与 `gpg`）、`SSH_AUTH_SOCK` 和 `GNUPGHOME`；使用 `zsh` 时还可以按需开启 `~/.zshrc` 的 `skamgr` 命令 Tab 补全。
 
 - **Dotfiles 保护：** 如果检测到 `~/.zshenv` 等配置文件是符号链接（例如由 chezmoi、stow 或 Git 仓库托管），应用会主动拒绝写入，你可以直接点 **复制配置** 手动合并。
 - **冲突检测：** 如果托管块之外已经存在手写的 `SSH_AUTH_SOCK` 或 `GNUPGHOME`，界面会给出提示，方便你排查覆盖问题。
 
-在交互式终端（包括通过 SSH 远程连到这台 MacBook）中调用 `ska` 修改策略、时限或管理密钥时，会直接在终端内提示输入当前 macOS 账号密码并通过 OpenDirectory 校验，避免远程会话看不到图形授权弹窗。
+常用 `skamgr` 短命令（敲 `skamgr <命令> --help` 查看完整参数）：
+- `skamgr ls`：按表格列出所有密钥（脚本可用 `--json` / `--plain`）
+- `skamgr status`：查看 SSH / GPG 后台服务状态、默认策略与活跃临时授权
+- `skamgr pub <密钥名或指纹后缀>`：输出公钥（Secure Enclave P-256 默认输出 SSH 公钥）
+- `skamgr policy <密钥> l0|l1|l2|l3` / `skamgr policy <密钥> --reset`：按名称或指纹快速修改/重置策略（L0 默认临时，加 `--persistent` 持久）
+- `skamgr lock [all|ssh|gpg]`：一键撤销活跃临时授权
+- `skamgr doctor`：一站式自检安装完整性、硬件保护与密钥库路径
+
+在交互式终端（包括通过 SSH 远程连到这台 MacBook）中调用 `skamgr` 修改策略或管理配置时，会直接在终端内提示输入当前 macOS 账号密码并通过 OpenDirectory 校验；涉及解封 Apple Secure Enclave 硬件密钥的操作（如开启 L0、导出明文私钥或硬件签名）仍需在 Mac 本机通过系统 Touch ID / 密码弹窗确认。所有命令行对策略或密钥的改动都会通过 macOS 内核事件实时同步到打开着的图形界面，无需手动刷新。
 
 ### 内置 GnuPG 与其他 GPG 客户端的共存说明
 

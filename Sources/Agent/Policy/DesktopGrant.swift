@@ -53,6 +53,7 @@ struct DesktopGrant {
       try AutomationJob.update(name, enable: true, desktop: grant)
       return
     }
-    try PolicyCommand.main(["set", group, name, "auto", args[3]], desktop: grant)
+    try PolicyCommand.apply(
+      group: group, name: name, level: .auto, persistent: grant.persistent, desktop: grant)
   }
 }

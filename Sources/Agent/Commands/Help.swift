@@ -1,184 +1,201 @@
 // SPDX-License-Identifier: Apache-2.0
 import Foundation
 
+#if canImport(KeyModel)
+  import KeyModel
+#endif
+
 enum Help {
-  static let topics = ["keys", "policy", "ssh", "gpg", "auth", "sign", "completion", "diagnostics"]
+  static let topics = [
+    "ls", "status", "pub", "policy", "lock", "ssh", "gpg", "enclave", "doctor", "completion",
+  ]
+
   static func render(_ topic: String? = nil, language: PromptLanguage = .current) -> String {
     let t = language.text
-    var lines = [
-      "SecureKeyAgent · macOS",
-      t("Usage", "用法", "用法", "使い方", "사용법") + "  ska <command> [args]",
-    ]
-    func group(_ name: String, _ summary: String, _ items: [String]) {
-      guard topic == nil || topic == name else { return }
-      lines += ["", "\(name)  ·  " + summary]
-      lines += items.map { "  ska " + $0 }
-    }
-    group(
-      "keys", t("Generate and inspect keys", "生成和查看密钥", "產生和檢視金鑰", "鍵の生成と確認", "키 생성 및 조회"),
-      [
-        "keys catalog", "keys list", "keys public ID", "keys check ID",
-        "keys ssh NAME ALGORITHM BITS", "keys serve NAME", "keys socket NAME",
-        "keys gpg UID ALGORITHM BITS USAGE EXPIRY",
-        "keys subkey PRIMARY_FINGERPRINT ALGORITHM BITS USAGE EXPIRY",
-        "keys enclave NAME ALGORITHM", "keys sign NAME FILE SIGNATURE",
-        "keys verify NAME FILE SIGNATURE",
-      ])
-    group(
-      "policy", t("Manage access by key", "按密钥管理访问策略", "依金鑰管理存取政策", "鍵ごとのアクセス設定", "키별 접근 정책"),
-      [
-        "policy list", "policy default [session|always|deny]", "policy timeout [1|2|5|10|30]",
-        "policy set ssh NAME session|always|deny",
-        "policy set ssh NAME auto [temporary|persistent]",
-        "policy set gpg FINGERPRINT session|always|deny|auto [temporary|persistent]",
-        "policy set job NAME auto|deny", "policy set native signing always|deny",
-        "policy set local identity session|always|deny|auto [temporary|persistent]",
-        "policy set named NAME session|always|deny|auto [temporary|persistent]",
-        "policy set enclave NAME always|deny",
-        "policy reset ssh|gpg|native|local|named|enclave KEY",
-      ])
-    if topic == nil || topic == "policy" {
-      lines += [
-        "  L0 auto     ⚠ "
+    guard let topic else {
+      return [
+        "SecureKeyAgent \(ManagerBuild.version) · "
           + t(
-            "Unattended. Explicit opt-in only.", "无人值守，仅可单独开启。", "無人值守，僅能個別啟用。", "無人利用。個別に許可。",
-            "무인 사용. 개별 설정 필요."),
-        "  L1 session   "
-          + t(
-            "Terminal + key, 10 min by default", "终端会话和密钥，默认 10 分钟", "終端機工作階段與金鑰，預設 10 分鐘",
-            "端末と鍵ごと、既定は10分", "터미널과 키별, 기본 10분"),
-        "  L2 always    " + t("Ask every time", "每次验证", "每次驗證", "毎回認証", "항상 인증"),
-        "  L3 deny      "
-          + t(
-            "Reject private operations without prompting", "拒绝私钥操作，不弹窗", "拒絕私鑰操作，不顯示提示",
-            "秘密鍵の操作を拒否", "개인 키 작업 거부"),
+            "macOS key manager (SSH, OpenPGP, Secure Enclave)",
+            "macOS 密钥管理器（SSH、OpenPGP、安全隔区）",
+            "macOS 金鑰管理器（SSH、OpenPGP、安全隔離區）",
+            "macOS 鍵マネージャー（SSH / OpenPGP / Secure Enclave）",
+            "macOS 키 관리자 (SSH, OpenPGP, Secure Enclave)"),
+        "",
+        t("USAGE", "用法", "用法", "使い方", "사용법"),
+        "  skamgr <command> [args] [flags]",
+        "",
+        t("CORE COMMANDS", "常用命令", "常用指令", "基本コマンド", "기본 명령"),
+        "  ls              " + t("List keys (table, --json, --plain)", "列出密钥（表格 / --json / --plain）", "列出金鑰（表格 / --json / --plain）", "鍵を一覧表示（表 / --json / --plain）", "키 목록 조회 (표 / --json / --plain)"),
+        "  status          " + t("Show services, policies, and active sessions", "查看服务状态、默认策略与活跃会话", "檢視服務狀態、預設政策與活躍工作階段", "サービス状態と有効セッションを表示", "서비스 상태 및 활성 세션 표시"),
+        "  pub <key>       " + t("Print a key's public key", "输出指定密钥的公钥", "輸出指定金鑰的公鑰", "公開鍵を出力", "공개 키 출력"),
+        "  policy          " + t("View or update key access policies (L0–L3)", "查看或修改密钥访问策略（L0–L3）", "檢視或修改金鑰存取政策（L0–L3）", "アクセス方針（L0–L3）を確認・変更", "접근 정책(L0–L3) 조회 및 변경"),
+        "  lock [scope]    " + t("Revoke temporary approvals (all | ssh | gpg)", "撤销活跃临时授权（all | ssh | gpg）", "撤銷活躍暫時授權（all | ssh | gpg）", "一時承認を取り消す（all | ssh | gpg）", "임시 승인 취소 (all | ssh | gpg)"),
+        "",
+        t("MANAGEMENT", "密钥与环境管理", "金鑰與環境管理", "管理コマンド", "관리 명령"),
+        "  ssh             " + t("Import, create, export, or serve SSH keys", "导入、新建、导出或代理 SSH 密钥", "匯入、建立、匯出或代理 SSH 金鑰", "SSH 鍵の読み込み・作成・書き出し・起動", "SSH 키 가져오기·생성·내보내기·실행"),
+        "  gpg             " + t("Import, create, or run managed GnuPG", "导入、新建或运行受管 GnuPG", "匯入、建立或執行受管 GnuPG", "管理下の GnuPG を操作", "관리형 GnuPG 실행 및 관리"),
+        "  enclave         " + t("Create hardware keys or sign/verify files", "新建安全隔区密钥或签署/验签文件", "建立安全隔離區金鑰或簽署/驗簽檔案", "Secure Enclave 鍵の作成とファイル署名", "Secure Enclave 키 생성 및 파일 서명"),
+        "  doctor          " + t("Check installation, hardware, and vault health", "检查安装、硬件保护与密钥库健康度", "檢查安裝、硬體保護與金鑰庫健康度", "環境・ハードウェア・保管庫を診断", "설치·하드웨어·보관함 상태 점검"),
+        "  completion      " + t("Print shell completion script (zsh | bash | fish)", "输出终端补全脚本（zsh | bash | fish）", "輸出終端補全腳本（zsh | bash | fish）", "補完スクリプトを出力（zsh | bash | fish）", "셸 자동 완성 스크립트 출력 (zsh | bash | fish)"),
+        "",
+        t("EXAMPLES", "常用示例", "常用範例", "例", "예시"),
+        "  skamgr ls",
+        "  skamgr policy id_ecdsa l2",
+        "  skamgr lock",
+        "",
         t(
-          "Personal auto defaults to temporary. Exports require fresh approval.",
-          "个人密钥 auto 默认临时。导出始终单独验证。", "個人金鑰 auto 預設暫時。匯出須另行驗證。",
-          "個人鍵の auto は既定で一時的です。書き出しは毎回認証します。",
-          "개인 키 auto는 기본적으로 임시입니다. 내보낼 때마다 인증합니다."),
-      ]
+          "Run 'skamgr <command> --help' for subcommand usage and flags.",
+          "运行 'skamgr <命令> --help' 查看详细参数与示例。",
+          "執行 'skamgr <指令> --help' 查看詳細參數與範例。",
+          "詳細は 'skamgr <command> --help' を実行してください。",
+          "자세한 사용법은 'skamgr <command> --help'를 실행하세요."),
+      ].joined(separator: "\n")
     }
-    group(
-      "ssh",
-      t(
-        "Import, sign and manage SSH identities", "导入、签名与管理 SSH 密钥", "匯入、簽署與管理 SSH 金鑰",
-        "SSH 鍵の管理と署名", "SSH 키 관리 및 서명"),
-      [
-        "ssh import NAME PRIVATE_KEY_FILE", "ssh list", "ssh public NAME", "ssh serve [NAME ...]",
-        "ssh timeout [1|2|5|10|30]", "ssh lock", "ssh export NAME --output NEW_FILE",
-        "ssh remove NAME SHA256:FINGERPRINT",
-        "ssh generate mldsa44-ed25519|ecdsa", "ssh serve-local",
-        "ssh generate NAME --algorithm mldsa44-ed25519|ed25519|ecdsa --policy auto",
-        "ssh serve-auto NAME", "ssh auto-socket NAME", "ssh auto-public NAME",
-      ])
-    group(
-      "gpg",
-      t(
-        "GnuPG · separate approvals for signing and decryption", "GnuPG · 签名与解密独立授权",
-        "GnuPG · 簽署與解密分別授權", "GnuPG · 署名と復号を個別に承認", "GnuPG · 서명과 복호화 별도 승인"),
-      [
-        "gpg init", "gpg import PRIVATE_KEY_FILE", "gpg serve", "gpg timeout [1|2|5|10|30]",
-        "gpg lock", "gpg ARGS...",
-      ])
-    if topic == "ssh" || topic == "gpg" {
-      let cmd = topic!
-      lines += [
-        "  timeout  "
-          + t(
-            "Fixed minutes from approval, no extension", "首次批准后固定计时，不续期", "首次核准後固定計時，不延長",
-            "初回承認から固定、延長なし", "최초 승인부터 고정, 연장 없음"),
-        "  lock     "
-          + t(
-            "Revoke temporary grants. Persistent auto stays active.", "撤销临时授权，不停用持久 auto。",
-            "撤銷暫時授權，持久 auto 仍有效。", "一時承認のみ取り消します。", "임시 승인만 취소합니다."),
-        "  " + t("Example", "示例", "範例", "例", "예시") + "  ska " + cmd + " timeout 10",
-      ]
+
+    switch topic {
+    case "ls":
+      return [
+        "skamgr ls — " + t("List all managed keys", "列出所有受管密钥", "列出所有受管金鑰", "管理中の鍵を一覧表示", "관리 중인 모든 키 목록"),
+        "",
+        t("USAGE", "用法", "用法", "使い方", "사용법"),
+        "  skamgr ls [--ssh | --gpg | --enclave] [--json | --plain] [--no-color]",
+        "",
+        t("EXAMPLES", "示例", "範例", "例", "예시"),
+        "  skamgr ls",
+        "  skamgr ls --ssh",
+        "  skamgr ls --json",
+      ].joined(separator: "\n")
+    case "status":
+      return [
+        "skamgr status — " + t("Show service status and active approvals", "查看服务状态与活跃授权", "檢視服務狀態與活躍授權", "サービス状態と有効な承認を表示", "서비스 상태 및 활성 승인 표시"),
+        "",
+        t("USAGE", "用法", "用法", "使い方", "사용법"),
+        "  skamgr status [--json]",
+      ].joined(separator: "\n")
+    case "pub":
+      return [
+        "skamgr pub — " + t("Print a key's public key", "输出密钥公钥", "輸出金鑰公鑰", "公開鍵を出力", "공개 키 출력"),
+        "",
+        t("USAGE", "用法", "用法", "使い方", "사용법"),
+        "  skamgr pub <key> [--raw]",
+        "",
+        t(
+          "<key> accepts a key name, full ID (ssh:name), or unique fingerprint suffix.",
+          "<key> 支持密钥名称、完整 ID（如 ssh:name）或唯一指纹后缀。",
+          "<key> 支援金鑰名稱、完整 ID 或唯一指紋後綴。",
+          "<key> には鍵名、完全 ID、または一意な指紋末尾を指定できます。",
+          "<key>에는 키 이름, 전체 ID 또는 고유한 지문 끝부분을 사용할 수 있습니다."),
+        "",
+        t("EXAMPLES", "示例", "範例", "例", "예시"),
+        "  skamgr pub id_ecdsa",
+        "  skamgr pub hw_ssh | pbcopy",
+      ].joined(separator: "\n")
+    case "policy":
+      return [
+        "skamgr policy — " + t("View or update key access policies", "查看或修改密钥访问策略", "檢視或修改金鑰存取政策", "鍵のアクセス方針を確認・変更", "키 접근 정책 조회 및 변경"),
+        "",
+        t("USAGE", "用法", "用法", "使い方", "사용법"),
+        "  skamgr policy [ls] [--plain]",
+        "  skamgr policy <key> <l0|l1|l2|l3> [--persistent]",
+        "  skamgr policy <key> --reset",
+        "  skamgr policy default [l1|l2|l3]",
+        "  skamgr policy timeout [1|2|5|10|30] [--ssh | --gpg]",
+        "",
+        t("LEVELS", "安全等级", "安全等級", "レベル", "보안 수준"),
+        "  l0 (auto)     ⚠ " + t("Unattended. Defaults to temporary; pass --persistent for cross-restart.", "无人值守。默认临时，加 --persistent 跨重启生效。", "無人值守。預設暫時，加 --persistent 跨重啟生效。", "無人利用。既定は一時的、--persistent で永続化。", "무인 사용. 기본은 임시, --persistent로 영구 적용."),
+        "  l1 (session)    " + t("Terminal session + key (default 10 min).", "终端会话 + 密钥（默认 10 分钟）。", "終端工作階段 + 金鑰（預設 10 分鐘）。", "端末セッション + 鍵（既定 10 分）。", "터미널 세션 + 키 (기본 10분)."),
+        "  l2 (always)     " + t("Ask for approval every time.", "每次使用都请求验证。", "每次使用都請求驗證。", "使用ごとに承認を要求。", "사용할 때마다 승인 요청."),
+        "  l3 (deny)       " + t("Block all private operations.", "禁止全部私钥操作。", "禁止全部私鑰操作。", "すべての秘密鍵操作を拒否。", "모든 개인 키 작업 차단."),
+        "",
+        t("EXAMPLES", "示例", "範例", "例", "예시"),
+        "  skamgr policy id_ecdsa l2",
+        "  skamgr policy id_ecdsa l0 --persistent",
+        "  skamgr policy id_ecdsa --reset",
+        "  skamgr policy timeout 30 --ssh",
+      ].joined(separator: "\n")
+    case "lock":
+      return [
+        "skamgr lock — " + t("Revoke active temporary approvals", "撤销活跃临时授权", "撤銷活躍暫時授權", "一時承認を取り消す", "임시 승인 취소"),
+        "",
+        t("USAGE", "用法", "用法", "使い方", "사용법"),
+        "  skamgr lock [all | ssh | gpg]",
+        "",
+        t(
+          "Ends L1 sessions and temporary L0 grants. Persistent L0 stays active.",
+          "立即结束所有 L1 会话与临时 L0 授权，不影响永久 L0。",
+          "立即結束所有 L1 工作階段與暫時 L0 授權，不影響永久 L0。",
+          "L1 セッションと一時 L0 を終了します。永続 L0 には影響しません。",
+          "모든 L1 세션과 임시 L0를 종료합니다. 영구 L0는 유지됩니다."),
+      ].joined(separator: "\n")
+    case "ssh":
+      return [
+        "skamgr ssh — " + t("Import, create, export, or serve SSH keys", "导入、新建、导出或代理 SSH 密钥", "匯入、建立、匯出或代理 SSH 金鑰", "SSH 鍵の管理とエージェント起動", "SSH 키 관리 및 에이전트 실행"),
+        "",
+        t("USAGE", "用法", "用法", "使い方", "사용법"),
+        "  skamgr ssh import <name> <file> [--passphrase-stdin]",
+        "  skamgr ssh new <name> <algorithm> [bits] [--format openssh|pem|pkcs8]",
+        "  skamgr ssh export <name> --output <new-file>",
+        "  skamgr ssh rm <name> <SHA256:fingerprint>",
+        "  skamgr ssh serve [name ...]",
+        "  skamgr ssh serve-local",
+        "  skamgr ssh job create <name> --algorithm mldsa44-ed25519|ed25519|ecdsa",
+        "  skamgr ssh job serve|socket|pub <name>",
+      ].joined(separator: "\n")
+    case "gpg":
+      return [
+        "skamgr gpg — " + t("Managed OpenPGP keyring and GnuPG wrapper", "受管 OpenPGP 密钥环与内置 GnuPG", "受管 OpenPGP 金鑰庫與內建 GnuPG", "管理下の OpenPGP 鍵束と GnuPG", "관리형 OpenPGP 키링 및 GnuPG"),
+        "",
+        t("USAGE", "用法", "用法", "使い方", "사용법"),
+        "  skamgr gpg init",
+        "  skamgr gpg import <file> [--passphrase-stdin]",
+        "  skamgr gpg new <uid> <algorithm> <bits> <usage> <expiry>",
+        "  skamgr gpg subkey <primary-fpr> <algorithm> <bits> <usage> <expiry>",
+        "  skamgr gpg serve",
+        "  skamgr gpg <gpg-args...>",
+      ].joined(separator: "\n")
+    case "enclave":
+      return [
+        "skamgr enclave — " + t("Apple Secure Enclave hardware keys and file signing", "Apple 安全隔区硬件密钥与文件签名", "Apple 安全隔離區硬體金鑰與檔案簽署", "Secure Enclave ハードウェア鍵とファイル署名", "Secure Enclave 하드웨어 키 및 파일 서명"),
+        "",
+        t("USAGE", "用法", "用法", "使い方", "사용법"),
+        "  skamgr enclave new <name> <algorithm>",
+        "  skamgr enclave check <key>",
+        "  skamgr enclave sign <key> <file> <signature>",
+        "  skamgr enclave verify <key> <file> <signature>",
+      ].joined(separator: "\n")
+    case "doctor":
+      return [
+        "skamgr doctor — " + t("Diagnose installation, hardware protection, and vault", "检查安装完整性、硬件保护与密钥库", "檢查安裝完整性、硬體保護與金鑰庫", "インストール・ハードウェア・保管庫を診断", "설치·하드웨어·보관함 진단"),
+        "",
+        t("USAGE", "用法", "用法", "使い方", "사용법"),
+        "  skamgr doctor [--probe | --check | --vault-path | --security-only]",
+      ].joined(separator: "\n")
+    case "completion":
+      return [
+        "skamgr completion — " + t("Print shell completion script", "输出终端自动补全脚本", "輸出終端自動補全腳本", "シェル補完スクリプトを出力", "셸 자동 완성 스크립트 출력"),
+        "",
+        t("USAGE", "用法", "用法", "使い方", "사용법"),
+        "  skamgr completion <zsh | bash | fish>",
+        "",
+        t("EXAMPLES", "示例", "範例", "例", "예시"),
+        "  zsh:  source <(skamgr completion zsh)",
+        "  bash: source <(skamgr completion bash)",
+        "  fish: skamgr completion fish | source",
+      ].joined(separator: "\n")
+    default:
+      return render(nil, language: language)
     }
-    group(
-      "auth",
-      t(
-        "Check hardware protection", "查看硬件保护", "查看硬體保護", "ハードウェア保護の確認",
-        "하드웨어 보호 확인"),
-      ["auth status"])
-    group(
-      "sign",
-      t(
-        "Secure Enclave · ML-DSA-87 file signatures", "安全隔区 · ML-DSA-87 文件签名",
-        "安全隔離區 · ML-DSA-87 檔案簽署", "Secure Enclave · ML-DSA-87 ファイル署名",
-        "Secure Enclave · ML-DSA-87 파일 서명"),
-      ["keygen", "sign FILE SIGNATURE", "verify PUB FILE SIGNATURE"])
-    group(
-      "diagnostics",
-      t(
-        "Check the installation and hardware", "检查运行环境与硬件", "檢查執行環境與硬體", "環境とハードウェアの確認",
-        "설치 및 하드웨어 확인"), ["vault-path", "security-status", "probe", "check"])
-    group(
-      "completion",
-      t(
-        "Print a shell completion script", "输出命令补全脚本", "輸出指令補全腳本", "シェル補完スクリプトを出力",
-        "셸 자동 완성 스크립트 출력"), ["completion zsh|bash|fish", "help [TOPIC]"])
-    if let topic {
-      let header = t("Example", "示例", "範例", "例", "예시")
-      let detail: String?
-      switch topic {
-      case "keys":
-        detail = t(
-          "Use 0 for a fixed size. Expiry accepts 0 or a number with d, w, m or y. See keys catalog for algorithms.",
-          "固定位数填 0，有效期填 0 或数字加 d、w、m、y。算法见 keys catalog。",
-          "固定位元填 0，有效期限填 0 或數字加 d、w、m、y。演算法見 keys catalog。",
-          "固定長は 0。期限は 0 または数字に d、w、m、y を付けます。方式は keys catalog を参照。",
-          "고정 길이는 0, 만료는 0 또는 숫자와 d, w, m, y를 사용하세요. 알고리즘은 keys catalog에서 확인하세요.")
-        lines += [
-          "", header, "  ska keys ssh demo ed25519 0",
-          "  ska keys enclave files mldsa87",
-          "  ska keys gpg 'Demo <demo@example.invalid>' ed25519 0 cert,sign 1y",
-        ]
-      case "policy":
-        detail = t(
-          "Reducing protection requires macOS approval. L0 also needs typed confirmation. A per-key rule overrides the default.",
-          "降低保护等级需要系统认证，L0 还需手动输入确认文字。单独策略优先于默认值。", "降低保護等級需要系統認證，L0 另需輸入確認文字。個別設定優先。",
-          "保護を緩めるには認証が必要です。L0 は文字入力でも確認します。個別設定が優先されます。",
-          "보호 수준을 낮추려면 시스템 인증이 필요합니다. L0는 확인 문구도 필요합니다. 키별 규칙이 우선합니다.")
-        lines += [
-          "", header, "  ska policy set ssh demo always",
-          "  ska policy reset ssh demo",
-        ]
-      case "completion":
-        detail = t(
-          "Run the matching command in your shell. Initialize compinit first in zsh.",
-          "在对应的 Shell 运行以下命令。Zsh 需先初始化 compinit。", "在對應的 Shell 執行指令。Zsh 請先初始化 compinit。",
-          "使用中のシェルで実行します。zsh では先に compinit を初期化してください。",
-          "셸에 맞는 명령을 실행하세요. zsh는 먼저 compinit을 초기화하세요.")
-        lines += [
-          "", "  zsh   source <(ska completion zsh)",
-          "  bash  source <(ska completion bash)",
-          "  fish  ska completion fish | source",
-        ]
-      case "ssh":
-        detail = t(
-          "serve-auto uses a dedicated socket. Never pass it to an untrusted process.",
-          "serve-auto 使用独立套接字。不要提供给不受信任的进程。", "serve-auto 使用獨立通訊端，請勿交給不受信任的程序。",
-          "serve-auto は専用ソケットを使います。信頼できるプロセスにのみ渡してください。", "serve-auto 전용 소켓은 신뢰할 수 있는 프로세스에만 제공하세요."
-        )
-      case "gpg":
-        detail = t(
-          "Use the full fingerprint of each subkey.",
-          "请使用各子密钥完整指纹。", "請使用各子金鑰完整指紋。",
-          "副鍵の完全な指紋を指定してください。", "각 하위 키의 전체 지문을 사용하세요.")
-      default: detail = nil
-      }
-      if let detail { lines += ["", detail] }
-    }
-    return lines.joined(separator: "\n")
   }
+
   static func show(_ args: [String]) throws {
-    let aliases = [
-      "keygen": "sign", "verify": "sign", "security-status": "diagnostics",
-      "vault-path": "diagnostics", "check": "diagnostics", "probe": "diagnostics",
-    ]
-    let first = args.first.map { aliases[$0] ?? $0 }
-    if let first { try require(topics.contains(first), "Unknown help topic") }
+    guard let first = args.first else {
+      out(render())
+      return
+    }
+    guard topics.contains(first) else {
+      throw UsageError("Unknown help topic '\(first)'", hint: "Available topics: " + topics.joined(separator: ", "))
+    }
     out(render(first))
   }
 }

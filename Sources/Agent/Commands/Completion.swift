@@ -8,16 +8,18 @@ import Foundation
 enum Completion {
   static let shells = ["zsh", "bash", "fish"]
   static let intervals = SigningWindow.choices.map(String.init)
-  static let personal = ["session", "always", "deny"]
+  static let levels = ["l0", "l1", "l2", "l3"]
+  static let defaultLevels = ["l1", "l2", "l3"]
+
   static func options(_ previous: [String]) -> [String] {
     guard let cmd = previous.first else {
-      return [
-        "keys", "policy", "ssh", "gpg", "auth", "sign", "verify", "keygen", "vault-path",
-        "security-status",
-        "probe", "check", "completion", "help", "--help",
-      ]
+      return Help.topics + ["help", "--help", "--version"]
     }
     let args = Array(previous.dropFirst())
+    func allKeyIdentifiers() -> [String] {
+      guard let inv = try? KeyManagerCLI.inventory(live: false) else { return [] }
+      return inv.keys.map { $0.provider == .gpg ? $0.fingerprint : $0.name }
+    }
     func sshNames() -> [String] {
       ((try? SSHKeychain.names()) ?? []).filter { (try? SSHIdentity.validateName($0)) != nil }
     }
@@ -26,163 +28,149 @@ enum Completion {
         (try? SSHIdentity.validateName($0)) != nil
       }.sorted()
     }
-    func names(_ group: String) -> [String] {
-      let native = group == "enclave"
-      let files =
-        (try? KeyManagerCLI.entries(
-          native ? EnclaveKey.folder : NamedSSH.root, extension: native ? ".json" : nil)) ?? []
-      return files.filter { (try? SSHIdentity.validateName($0)) != nil }
+    func enclaveNames() -> [String] {
+      ((try? KeyManagerCLI.entries(EnclaveKey.folder, extension: ".json")) ?? []).filter {
+        (try? SSHIdentity.validateName($0)) != nil
+      }
     }
+
     switch cmd {
-    case "keys":
-      guard let action = args.first else {
-        return [
-          "catalog", "list", "public", "check", "ssh", "gpg", "subkey", "enclave", "serve",
-          "socket", "sign", "verify",
-        ]
+    case "ls":
+      return ["--ssh", "--gpg", "--enclave", "--json", "--plain", "--no-color"]
+    case "status":
+      return args.isEmpty ? ["--json"] : []
+    case "pub":
+      if args.isEmpty { return allKeyIdentifiers() }
+      return args.count == 1 ? ["--raw"] : []
+    case "lock":
+      return args.isEmpty ? ["all", "ssh", "gpg"] : []
+    case "doctor":
+      return args.isEmpty ? ["--probe", "--check", "--vault-path", "--security-only"] : []
+    case "help":
+      return args.isEmpty ? Help.topics : []
+    case "completion":
+      return args.isEmpty ? shells : []
+    case "policy":
+      if args.isEmpty {
+        return ["ls", "default", "timeout"] + allKeyIdentifiers()
+      }
+      if args[0] == "default" {
+        return args.count == 1 ? defaultLevels : []
+      }
+      if args[0] == "timeout" {
+        if args.count == 1 { return intervals }
+        if args.count == 2 { return ["--ssh", "--gpg"] }
+        return []
+      }
+      if args[0] == "ls" {
+        return args.count == 1 ? ["--plain"] : []
       }
       if args.count == 1 {
-        if ["serve", "socket"].contains(action) { return names("named") }
-        if ["sign", "verify"].contains(action) {
-          return names("enclave").filter { name in
-            guard let item = try? EnclaveKey.read(name) else { return false }
-            return Catalog.enclave.contains { $0.id == item.algorithm && $0.roles.contains("sign") }
-          }
-        }
-        if ["public", "check"].contains(action) {
-          return ((try? KeyManagerCLI.inventory().keys) ?? []).filter {
-            action == "public" || ["named", "enclave"].contains($0.protection)
-          }.map(\.id)
-        }
-        if action == "subkey" {
-          return ((try? ManagedGPG.list(PolicyStore.load())) ?? []).filter { $0.parent == nil }.map(
-            \.fingerprint)
-        }
+        return levels + ["--reset"]
       }
-      let types: [Algorithm]
-      switch action {
-      case "ssh": types = Catalog.ssh
-      case "enclave": types = Catalog.enclave
-      case "gpg": types = ManagedGPG.algorithms.filter { $0.roles.contains("cert") }
-      case "subkey": types = ManagedGPG.algorithms
+      if args.count == 2 && ["l0", "auto"].contains(args[1].lowercased()) {
+        return ["--persistent"]
+      }
+      return []
+    case "ssh":
+      if args.isEmpty {
+        return ["import", "new", "export", "rm", "serve", "serve-local", "job"]
+      }
+      switch args[0] {
+      case "serve": return sshNames().filter { !args.contains($0) }
+      case "rm", "export": return args.count == 1 ? sshNames() : (args[0] == "export" && args.count == 2 ? ["--output"] : [])
+      case "new":
+        if args.count == 2 { return Catalog.ssh.map(\.id) }
+        if args.count == 3, let spec = Catalog.ssh.first(where: { $0.id == args[2] }) {
+          return spec.sizes.isEmpty ? ["0"] : spec.sizes.map(String.init)
+        }
+        if args.count == 4 { return ["--format"] }
+        if args.count == 5 { return ["openssh", "pem", "pkcs8"] }
+        return []
+      case "job":
+        if args.count == 1 { return ["create", "serve", "socket", "pub"] }
+        if args.count == 2 && args[1] != "create" { return jobs() }
+        if args[1] == "create" && args.count == 3 { return ["--algorithm"] }
+        if args[1] == "create" && args.count == 4 { return ["mldsa44-ed25519", "ed25519", "ecdsa"] }
+        return []
       default: return []
-      }
-      if args.count == 2 { return types.map(\.id) }
-      guard action != "enclave", args.count >= 3,
-        let type = types.first(where: { $0.id == args[2] })
-      else { return [] }
-      if args.count == 3 { return type.sizes.isEmpty ? ["0"] : type.sizes.map(String.init) }
-      if args.count == 4 && action == "gpg" {
-        return ["cert", "cert,sign", "cert,auth"] + (type.id == "rsa" ? ["cert,encr"] : [])
-      }
-      if args.count == 4 && action == "subkey" { return type.roles.filter { $0 != "cert" } }
-      if args.count == 5 && ["gpg", "subkey"].contains(action) {
-        return ["1d", "1y", "2y", "5y", "0"]
-      }
-    case "help": return args.isEmpty ? Help.topics : []
-    case "completion": return args.isEmpty ? shells : []
-    case "auth":
-      return args.isEmpty ? ["status"] : []
-    case "policy":
-      if args.isEmpty { return ["list", "default", "set", "reset", "timeout"] }
-      if args == ["default"] { return personal }
-      if args == ["timeout"] { return intervals }
-      if args[0] == "set" || args[0] == "reset" {
-        if args.count == 1 {
-          return ["ssh", "gpg", "native", "local", "named", "enclave"]
-            + (args[0] == "set" ? ["job"] : [])
-        }
-        if args.count == 2 {
-          switch args[1] {
-          case "ssh": return sshNames()
-          case "job": return jobs()
-          case "native": return ["signing"]
-          case "named", "enclave": return names(args[1])
-          case "local": return ["identity"]
-          case "gpg": return (try? GPGKey.list().map(\.fingerprint)) ?? []
-          default: return []
-          }
-        }
-        if args[0] == "set", args.count == 3 {
-          if args[1] == "job" { return ["auto", "deny"] }
-          return ["native", "enclave"].contains(args[1])
-            ? ["always", "deny"] : personal + ["auto"]
-        }
-        if args[0] == "set", args.count == 4, args[3] == "auto" {
-          return ["ssh", "gpg", "named", "local"].contains(args[1])
-            ? ["temporary", "persistent"] : []
-        }
       }
     case "gpg":
       if args.isEmpty {
-        return [
-          "init", "import", "serve", "timeout", "lock", "--list-keys", "--list-secret-keys", "--sign",
-          "--decrypt", "--encrypt", "--verify",
-        ]
+        return ["init", "import", "new", "subkey", "serve", "--list-keys", "--sign", "--decrypt", "--verify"]
       }
-      if args == ["timeout"] { return intervals }
-    case "ssh":
-      if args.isEmpty {
-        return [
-          "list", "public", "import", "export", "remove", "serve", "timeout", "lock", "generate",
-          "serve-local", "serve-auto", "auto-socket", "auto-public",
-        ]
+      if args[0] == "new" {
+        if args.count == 2 { return ManagedGPG.algorithms.filter { $0.roles.contains("cert") }.map(\.id) }
+        if args.count == 3, let spec = ManagedGPG.algorithms.first(where: { $0.id == args[2] }) {
+          return spec.sizes.isEmpty ? ["0"] : spec.sizes.map(String.init)
+        }
+        if args.count == 4 { return ["cert", "cert,sign", "cert,auth"] + (args[2] == "rsa" ? ["cert,encr"] : []) }
+        if args.count == 5 { return ["1d", "1y", "2y", "5y", "0"] }
       }
-      if args == ["timeout"] { return intervals }
-      if args[0] == "serve" { return sshNames().filter { !args.contains($0) } }
-      if args.count == 1 && ["remove", "public", "export"].contains(args[0]) { return sshNames() }
-      if args.count == 1 && ["serve-auto", "auto-public", "auto-socket"].contains(args[0]) {
-        return jobs()
+      if args[0] == "subkey" {
+        if args.count == 1 {
+          return ((try? ManagedGPG.list(PolicyStore.load())) ?? []).filter { $0.parent == nil }.map(\.fingerprint)
+        }
+        if args.count == 2 { return ManagedGPG.algorithms.map(\.id) }
+        if args.count == 3, let spec = ManagedGPG.algorithms.first(where: { $0.id == args[2] }) {
+          return spec.sizes.isEmpty ? ["0"] : spec.sizes.map(String.init)
+        }
+        if args.count == 4, let spec = ManagedGPG.algorithms.first(where: { $0.id == args[2] }) {
+          return spec.roles.filter { $0 != "cert" }
+        }
+        if args.count == 5 { return ["1d", "1y", "2y", "5y", "0"] }
       }
-      if args.count == 2 && args[0] == "export" { return ["--output"] }
-      if args[0] == "generate" {
-        switch args.count {
-        case 1: return ["mldsa44-ed25519", "ecdsa"]
-        case 2: return ["--algorithm"]
-        case 3: return ["mldsa44-ed25519", "ed25519", "ecdsa"]
-        case 4: return ["--policy"]
-        case 5: return ["auto"]
-        default: break
+      return []
+    case "enclave":
+      if args.isEmpty { return ["new", "check", "sign", "verify"] }
+      if args[0] == "new" && args.count == 2 { return Catalog.enclave.map(\.id) }
+      if args[0] == "check" && args.count == 1 { return enclaveNames() }
+      if ["sign", "verify"].contains(args[0]) && args.count == 1 {
+        return enclaveNames().filter { name in
+          guard let item = try? EnclaveKey.read(name) else { return false }
+          return Catalog.enclave.contains { $0.id == item.algorithm && $0.roles.contains("sign") }
         }
       }
-    default: break
+      return []
+    default:
+      return []
     }
-    return []
   }
+
   static func script(_ shell: String) throws -> String {
     switch shell {
     case "zsh":
       return #"""
-        #compdef ska
-        _ska() {
+        #compdef skamgr
+        _skamgr() {
           local -a opts prefix
           if (( CURRENT > 2 )); then prefix=("${(@)words[2,CURRENT-1]}"); else prefix=(); fi
-          opts=("${(@f)$(ska _complete "${prefix[@]}" 2>/dev/null)}")
+          opts=("${(@f)$(skamgr _complete "${prefix[@]}" 2>/dev/null)}")
           if [[ -n "$opts[1]" ]]; then compadd -- "${opts[@]}"; else _files; fi
         }
-        compdef _ska ska
+        compdef _skamgr skamgr
         """#
     case "bash":
       return #"""
-        _ska() {
+        _skamgr() {
           local item cur="${COMP_WORDS[COMP_CWORD]}"
           COMPREPLY=()
           while IFS= read -r item; do
             [[ -n "$item" && "$item" == "$cur"* ]] && COMPREPLY+=("$item")
-          done < <(ska _complete "${COMP_WORDS[@]:1:COMP_CWORD-1}" 2>/dev/null)
+          done < <(skamgr _complete "${COMP_WORDS[@]:1:COMP_CWORD-1}" 2>/dev/null)
         }
-        complete -o default -F _ska ska
+        complete -o default -F _skamgr skamgr
         """#
     case "fish":
       return #"""
-        function __ska
+        function __skamgr
             set -l args (commandline -opc)
             set -e args[1]
-            command ska _complete $args 2>/dev/null
+            command skamgr _complete $args 2>/dev/null
         end
-        complete -c ska -a '(__ska)'
+        complete -c skamgr -a '(__skamgr)'
         """#
-    default: throw Failure("Choose zsh, bash or fish")
+    default: throw UsageError("Choose zsh, bash, or fish", topic: "completion")
     }
   }
 }

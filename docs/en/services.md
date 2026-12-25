@@ -8,14 +8,22 @@ Live **SSH / GPG** service indicators sit at the bottom-left of the sidebar — 
 - **GPG** serves SecureKeyAgent's dedicated OpenPGP keyring. The very first time you turn it on, it may take a moment to initialize the keyring. Confirm that both your primary key and required subkeys are ready before signing or encrypting.
 - **Menu Bar & Settings:** Toggle the optional macOS menu bar icon or override the interface language in **Settings → General**, and adjust default access policies and L1 timeouts in **Settings → Security**.
 
-## Shell integration & the `ska` CLI
+## Shell integration & the `skamgr` CLI
 
-In **Settings → Shell**, SecureKeyAgent detects your login shell (`zsh`, `bash`, or `fish`) and can add or cleanly remove a managed block (`# >>> SecureKeyAgent >>>`) exporting `PATH` (bundled `ska` and `gpg`), `SSH_AUTH_SOCK`, and `GNUPGHOME`. For `zsh`, you can also toggle managed `ska` tab-completion in `~/.zshrc`.
+In **Settings → Shell**, SecureKeyAgent detects your login shell (`zsh`, `bash`, or `fish`) and can add or cleanly remove a managed block (`# >>> SecureKeyAgent >>>`) exporting `PATH` (bundled `skamgr` and `gpg`), `SSH_AUTH_SOCK`, and `GNUPGHOME`. For `zsh`, you can also toggle managed `skamgr` tab-completion in `~/.zshrc`.
 
 - **Dotfiles safety:** If `~/.zshenv` (or another target profile) is a symbolic link (such as chezmoi or GNU stow), SecureKeyAgent refuses to overwrite it and lets you copy the snippet manually.
 - **Conflict detection:** Any manual `SSH_AUTH_SOCK` or `GNUPGHOME` assignment outside the managed block is flagged so you can spot overrides immediately.
 
-When running `ska` from an interactive terminal (including over remote SSH into your MacBook), policy and management changes prompt for your macOS account password directly in the terminal via OpenDirectory rather than showing a GUI dialog that remote SSH sessions cannot see.
+Core `skamgr` commands (run `skamgr <command> --help` for subcommand details):
+- `skamgr ls`: List keys in a clean table (`--json` / `--plain` for scripts)
+- `skamgr status`: Show SSH/GPG service status, default policy, and active sessions
+- `skamgr pub <key>`: Print a key's public key by name, ID, or fingerprint suffix
+- `skamgr policy <key> l0|l1|l2|l3` / `--reset`: Update or reset access policy (L0 defaults to temporary; add `--persistent` for cross-restart)
+- `skamgr lock [all|ssh|gpg]`: Revoke active temporary approvals
+- `skamgr doctor`: Check installation integrity, hardware protection, and vault health
+
+When running `skamgr` in an interactive terminal (including over remote SSH), policy changes prompt for your macOS account password directly in the terminal via OpenDirectory. Operations that unseal an Apple Secure Enclave hardware key (such as enabling L0, plaintext export, or hardware signing) still require local macOS Touch ID / system password approval on the Mac. Changes made via CLI sync immediately to the open GUI via macOS kernel notifications without polling.
 
 ### Bundled GnuPG & third-party GPG client coexistence
 

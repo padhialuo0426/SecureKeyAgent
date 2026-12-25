@@ -29,21 +29,23 @@ enum ActivityLog {
       if sub == "save" { return args.dropFirst(4).first == "portable" ? .portableBackup : .backup }
       return sub == "restore" ? .restore : .inspect
     case "_rotation": return sub == "retire" ? .retire : .rotateCheck
-    case "policy": return sub == "list" || args.count < 3 ? nil : .policy
-    case "keys":
+    case "policy":
+      return (sub.isEmpty || sub == "ls" || sub == "list" || (["default", "timeout"].contains(sub) && args.count < 3))
+        ? nil : .policy
+    case "pub": return .publicExport
+    case "lock": return .lock
+    case "enclave":
       switch sub {
-      case "ssh", "enclave", "gpg", "subkey": return .create
-      case "public": return .publicExport
+      case "new": return .create
       case "check", "verify": return .verify
       case "sign": return .deviceSign
       default: return nil
       }
     case "ssh", "gpg":
       switch sub {
-      case "lock": return .lock
       case "import": return .importKey
-      case "generate": return .create
-      case "timeout": return args.count == 3 ? .policy : nil
+      case "new", "subkey": return .create
+      case "job": return args.dropFirst(2).first == "create" ? .create : nil
       default: return nil
       }
     default: return nil

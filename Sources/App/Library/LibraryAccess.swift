@@ -96,13 +96,13 @@ struct AccessMenu: View {
           tr("Revoke SSH Approvals", "撤销 SSH 临时授权", "撤銷 SSH 暫時授權", "SSH の一時承認を終了", "SSH 임시 승인 취소"),
           systemImage: "terminal"
         ) {
-          store.perform(["ssh", "lock"])
+          store.perform(["lock", "ssh"])
         }
         Button(
           tr("Revoke GPG Approvals", "撤销 GPG 临时授权", "撤銷 GPG 暫時授權", "GPG の一時承認を終了", "GPG 임시 승인 취소"),
           systemImage: "envelope"
         ) {
-          store.perform(["gpg", "lock"])
+          store.perform(["lock", "gpg"])
         }
         Button(
           tr("End Hardware Approvals", "结束硬件密钥授权", "結束硬體金鑰授權", "ハードウェア鍵の承認を終了", "하드웨어 키 승인 종료"),

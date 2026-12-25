@@ -429,13 +429,13 @@ struct LibraryOverview: View {
             )),
         systemImage: "lock.open.fill"
       ).foregroundStyle(Color.unattended(scheme: scheme, contrast: contrast))
-      if !temporary, let group = key.policyGroup, group != "job", let name = key.policyName {
+      if !temporary, let group = key.policyGroup, group != "job" {
         Button(
           tr(
             "Require approval every time (L2)", "改为每次验证（L2）", "改為每次驗證（L2）", "毎回確認 (L2)",
             "항상 승인 (L2)")
         ) {
-          store.perform(["policy", "set", group, name, "always"])
+          store.perform(["policy", key.id, "always"])
         }
         .controlSize(.small)
       }
@@ -458,7 +458,7 @@ struct LibraryOverview: View {
         if key.provider == .enclave {
           store.lockHardware()
         } else {
-          store.perform([key.provider.rawValue, "lock"])
+          store.perform(["lock", key.provider.rawValue])
         }
       }
       .controlSize(.small)

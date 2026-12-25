@@ -17,7 +17,7 @@ case "${2:-}" in
   preview)
     name="SecureKeyAgent Preview"
     identifier="local.SecureKeyAgent.preview"
-    helper="ska"
+    helper="skamgr"
     expected="$HOME/Library/Application Support/SecureKeyAgent Preview"
     bin=$(swift build -c release --show-bin-path)
     ;;
@@ -44,7 +44,7 @@ if [ "$2" = manager ]; then
     install -m 644 "$file" "$agents/"
   done
   minimum=$(python3 Scripts/Build/bundle-gnupg.py "$app/Contents" "$1")
-  for role in ska named-askpass askpass job-askpass pinentry; do
+  for role in named-askpass askpass job-askpass pinentry; do
     ln -sfn "$helper" "$app/Contents/Helpers/$role"
   done
 fi
@@ -56,8 +56,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>KeyManager</string>
 <key>CFBundleName</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$identifier</string>
-<key>CFBundleVersion</key><string>18</string>
-<key>CFBundleShortVersionString</key><string>1.4.1</string>
+<key>CFBundleVersion</key><string>19</string>
+<key>CFBundleShortVersionString</key><string>1.4.2</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Keys</string>
 <key>CFBundleIconName</key><string>Keys</string>
@@ -81,6 +81,6 @@ test -s "$app/Contents/Resources/Assets.car"
 chmod -R u+rwX,go+rX,go-w "$app"
 codesign --force --options runtime "$timestamp" --sign "$1" "$app"
 codesign --verify --deep --strict "$app"
-test "$("$target" vault-path)" = "$expected"
-"$target" security-status
+test "$("$target" doctor --vault-path)" = "$expected"
+"$target" doctor --security-only
 printf '%s\n' "$app"

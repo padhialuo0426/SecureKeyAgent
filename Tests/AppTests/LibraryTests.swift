@@ -17,13 +17,13 @@ private func sample(_ names: [String]) throws -> Data {
 
 @MainActor @Test func selectCreatedKeyByReceipt() async throws {
   let store = Library { args in
-    if args == ["keys", "list"] { return try sample(["another", "requested"]) }
-    #expect(args == ["keys", "ssh", "requested", "ed25519", "0"])
+    if args == ["ls", "--json"] { return try sample(["another", "requested"]) }
+    #expect(args == ["ssh", "new", "requested", "ed25519", "0"])
     return Data("named:requested\n".utf8)
   }
   store.filter = .gpg
   store.search = "old"
-  store.create(["ssh", "requested", "ed25519", "0"])
+  store.create(["ssh", "new", "requested", "ed25519", "0"])
   while store.busy { await Task.yield() }
   #expect(store.problem == nil)
   #expect(store.current?.id == "named:requested")
@@ -32,11 +32,11 @@ private func sample(_ names: [String]) throws -> Data {
 
 @MainActor @Test func refreshFailureAfterCreation() async throws {
   let store = Library { args in
-    if args == ["keys", "list"] { throw RequestError("test refresh error") }
+    if args == ["ls", "--json"] { throw RequestError("test refresh error") }
     return Data("named:requested\n".utf8)
   }
   store.inventory = try JSONDecoder().decode(Inventory.self, from: sample(["stale"]))
-  store.create(["ssh", "requested", "ed25519", "0"])
+  store.create(["ssh", "new", "requested", "ed25519", "0"])
   while store.busy { await Task.yield() }
   #expect(store.inventory == nil)
   #expect(store.problem?.contains("test refresh error") == true)
@@ -46,10 +46,10 @@ private func sample(_ names: [String]) throws -> Data {
 
 @MainActor @Test func missingReceiptDoesNotSelectUnrelatedAddition() async {
   let store = Library { args in
-    if args == ["keys", "list"] { return try sample(["another"]) }
+    if args == ["ls", "--json"] { return try sample(["another"]) }
     return Data("named:requested\n".utf8)
   }
-  store.create(["ssh", "requested", "ed25519", "0"])
+  store.create(["ssh", "new", "requested", "ed25519", "0"])
   while store.busy { await Task.yield() }
   #expect(
     store.problem != nil && store.notice.isEmpty && store.selected == nil && store.current == nil)

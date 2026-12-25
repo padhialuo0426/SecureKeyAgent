@@ -52,18 +52,16 @@ import Testing
   for topic in Help.topics {
     for lang in PromptLanguage.allCases {
       let text = Help.render(topic, language: lang)
-      #expect(text.contains("ska " + (topic == "diagnostics" ? "probe" : topic)))
+      #expect(text.contains("skamgr " + topic))
       #expect(!text.contains("_sign") && !text.contains("automatic"))
     }
   }
-  #expect(
-    Completion.options(["policy", "set", "ssh", "demo", "auto"]) == ["temporary", "persistent"])
-  #expect(
-    Completion.options(["policy", "set", "gpg", "fingerprint", "auto"]) == [
-      "temporary", "persistent",
-    ])
+  #expect(Completion.options(["policy", "demo", "l0"]) == ["--persistent"])
+  #expect(Completion.options(["policy", "demo", "auto"]) == ["--persistent"])
+  #expect(!Completion.options(["policy", "default"]).contains("l0"))
   #expect(!Completion.options(["policy", "default"]).contains("auto"))
   #expect(Completion.options(["policy", "timeout"]) == ["1", "2", "5", "10", "30"])
+  #expect(Completion.options(["policy", "timeout", "10"]) == ["--ssh", "--gpg"])
 }
 @Test func mapGPGMetadata() {
   let f = String(repeating: "F", count: 64)
@@ -105,10 +103,10 @@ import Testing
 @Test func completionScriptsHaveNoStateChangingCommands() throws {
   for shell in Completion.shells {
     let script = try Completion.script(shell)
-    #expect(script.contains("ska _complete"))
+    #expect(script.contains("skamgr _complete"))
     #expect(!script.contains("eval ") && !script.contains("policy set"))
   }
-  #expect(throws: Failure.self) { try Completion.script("unknown") }
+  #expect(throws: UsageError.self) { try Completion.script("unknown") }
 }
 
 @Test func fileIdentityKeepsExistingDefaultsUntilOptIn() throws {
@@ -128,8 +126,7 @@ import Testing
     rules.retireCapability(target)
     #expect(rules.effective(target) == .always)
   }
-  #expect(
-    Completion.options(["policy", "set", "named", "demo"]) == ["session", "always", "deny", "auto"])
+  #expect(Completion.options(["policy", "demo"]) == ["l0", "l1", "l2", "l3", "--reset"])
 }
 
 @Test func gpgPersistentGrantNeedsExactGrips() throws {
