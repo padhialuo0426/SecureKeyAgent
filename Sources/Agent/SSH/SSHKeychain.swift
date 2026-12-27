@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import CryptoKit
 import Foundation
+import LocalAuthentication
 import Security
 
 struct SSHIdentity: Codable, Equatable {
@@ -218,12 +219,16 @@ enum SSHKeychain {
       }
     #endif
   }
-  static func remove(_ name: String, confirm fingerprint: String) throws {
+  static func remove(
+    _ name: String, confirm fingerprint: String, authContext: LAContext? = nil
+  ) throws {
     let id = try read(name).identity
     try require(id.fingerprint == fingerprint, "Fingerprint mismatch; nothing removed")
     // Retire unattended access before removing the ciphertext. A later import
     // of the same public key must never inherit a persistent capability.
-    try PolicyStore.change("remove automatic signing " + name) { rules in
+    try PolicyStore.change(
+      "remove automatic signing " + name, verifiedByKey: authContext != nil, authContext: authContext
+    ) { rules in
       rules.retireCapability(id.target)
     }
     #if INTEGRATION_FIXTURE

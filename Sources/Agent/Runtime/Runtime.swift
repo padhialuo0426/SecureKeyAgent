@@ -41,7 +41,10 @@ func checkManagerLocation(_ command: String?) throws {
   try require(ProcessSecurity.inspect().hardened, "Manager requires Hardened Runtime")
   // Diagnostics never initialize a vault. Validate any existing location before reading metadata.
   guard let command,
-    !["vault-path", "security-status", "_verify-parent", "help", "--help", "-h"].contains(command)
+    ![
+      "doctor", "--version", "version", "completion", "_complete", "_verify-parent",
+      "help", "--help", "-h",
+    ].contains(command)
   else { return }
   let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
   for path in [".local", ".local/share"] {

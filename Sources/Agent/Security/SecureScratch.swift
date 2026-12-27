@@ -10,6 +10,7 @@ final class SecureScratch {
 
   private static let stalePrefixes = [
     ".gen-", ".pem-", ".gi-", ".gp-", ".export-", ".mig-", ".gpg-", ".ska-",
+    ".sshsig-", ".cert-", ".fido-", ".ct-", ".gsig-", ".genc-", ".gdec-",
   ]
 
   /// Parent directory for GnuPG scratch homedirs, keeping `homedir + /S.gpg-agent.browser`

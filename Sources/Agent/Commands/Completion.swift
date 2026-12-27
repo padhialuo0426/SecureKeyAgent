@@ -67,12 +67,23 @@ enum Completion {
         return ["--persistent"]
       }
       return []
+    case "meta":
+      if args.isEmpty { return allKeyIdentifiers() }
+      return ["--note", "--add-host", "--rm-host", "--clear"]
     case "ssh":
       if args.isEmpty {
-        return ["import", "new", "export", "rm", "migrate", "serve"]
+        return ["import", "new", "export", "rm", "cert", "sign", "verify", "fido-import", "migrate", "serve"]
       }
       switch args[0] {
       case "rm", "export": return args.count == 1 ? sshNames() : (args[0] == "export" && args.count == 2 ? ["--output"] : [])
+      case "cert":
+        if args.count == 1 { return sshNames() }
+        if args.count == 2 { return ["show", "set", "rm"] }
+        return []
+      case "sign", "verify":
+        return args.count == 1 ? sshNames() : []
+      case "fido-import":
+        return args.count == 1 ? ["--prefix"] : []
       case "migrate":
         let named = (try? KeyManagerCLI.entries(NamedSSH.root)) ?? []
         return args.count == 1 ? ["--all"] + named : []
@@ -86,7 +97,11 @@ enum Completion {
       }
     case "gpg":
       if args.isEmpty {
-        return ["init", "import", "new", "subkey", "serve", "--list-keys", "--sign", "--decrypt", "--verify"]
+        return [
+          "init", "import", "import-contact", "remove-contact", "new", "subkey",
+          "sign-file", "verify-file", "encrypt-file", "decrypt-file", "serve",
+          "--list-keys", "--sign", "--decrypt", "--verify",
+        ]
       }
       if args[0] == "new" {
         if args.count == 2 { return ManagedGPG.algorithms.filter { $0.roles.contains("cert") }.map(\.id) }

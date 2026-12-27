@@ -56,7 +56,7 @@ for legacy in ska secure-key-agent askpass job-askpass; do
     exit 1
   fi
 done
-"$helpers/skamgr" --version | grep -q "1.5.0"
+"$helpers/skamgr" --version | grep -q "1.6.0"
 test "$("$helpers/skamgr" doctor --vault-path)" = "$HOME/.local/share/secure-key-agent"
 "$helpers/skamgr" doctor --security-only
 for file in "$helpers/gpg" "$helpers/gpg-agent" "$app"/Contents/Frameworks/*.dylib; do

@@ -76,6 +76,7 @@ private func dispatch(_ args: [String]) throws {
   case "policy": try PolicyCommand.main(Array(args.dropFirst()))
   case "lock": try CLI.lock(Array(args.dropFirst()))
   case "enclave": try CLI.enclave(Array(args.dropFirst()))
+  case "meta": try KeyMetadataStore.main(Array(args.dropFirst()))
   case "doctor": try CLI.doctor(Array(args.dropFirst()))
   case "completion":
     guard args.count == 2 else {
@@ -104,6 +105,20 @@ private func dispatchGPG(_ args: [String]) throws {
   case "import" where args.count == 3 && args[2] == "--passphrase-stdin":
     try GPGImport.add(path: args[1], passphraseStdin: true)
     VaultNotifier.post()
+  case "import-contact" where args.count == 2:
+    let fprs = try GPGFileCrypto.importContact(path: args[1])
+    for fpr in fprs { out("gpg:" + fpr) }
+  case "remove-contact" where args.count == 2:
+    try GPGFileCrypto.removeContact(fingerprint: args[1])
+    out("Removed contact " + args[1])
+  case "sign-file":
+    try dispatchGPGSignFile(Array(args.dropFirst()))
+  case "verify-file" where args.count == 3:
+    try GPGFileCrypto.verify(filePath: args[1], sigPath: args[2])
+  case "encrypt-file":
+    try dispatchGPGEncryptFile(Array(args.dropFirst()))
+  case "decrypt-file" where args.count == 3:
+    try GPGFileCrypto.decrypt(filePath: args[1], outputPath: args[2])
   case "new" where args.count == 6, "subkey" where args.count == 6:
     guard let size = Int(args[3]) else {
       throw UsageError("Invalid bit size '\(args[3])'", topic: "gpg")
@@ -115,6 +130,65 @@ private func dispatchGPG(_ args: [String]) throws {
   default:
     try GPGAgent.execute(args)
   }
+}
+
+private func dispatchGPGSignFile(_ args: [String]) throws {
+  var positional: [String] = []
+  var output: String?
+  var armor = true
+  var i = 0
+  while i < args.count {
+    switch args[i] {
+    case "-o", "--output":
+      guard i + 1 < args.count else { throw UsageError("Missing value for -o", topic: "gpg") }
+      output = args[i + 1]
+      i += 2
+    case "--binary":
+      armor = false
+      i += 1
+    default:
+      positional.append(args[i])
+      i += 1
+    }
+  }
+  guard positional.count == 2 else {
+    throw UsageError("Usage: skamgr gpg sign-file <key> <file> [-o <sig>] [--binary]", topic: "gpg")
+  }
+  try GPGFileCrypto.sign(
+    selector: positional[0], filePath: positional[1], outputPath: output, armor: armor)
+}
+
+private func dispatchGPGEncryptFile(_ args: [String]) throws {
+  var recipients: [String] = []
+  var positional: [String] = []
+  var output: String?
+  var armor = true
+  var i = 0
+  while i < args.count {
+    switch args[i] {
+    case "-r", "--recipient":
+      guard i + 1 < args.count else { throw UsageError("Missing value for -r", topic: "gpg") }
+      recipients.append(args[i + 1])
+      i += 2
+    case "-o", "--output":
+      guard i + 1 < args.count else { throw UsageError("Missing value for -o", topic: "gpg") }
+      output = args[i + 1]
+      i += 2
+    case "--binary":
+      armor = false
+      i += 1
+    default:
+      positional.append(args[i])
+      i += 1
+    }
+  }
+  guard positional.count == 1, !recipients.isEmpty else {
+    throw UsageError(
+      "Usage: skamgr gpg encrypt-file -r <key> [-r <key2>...] <file> [-o <out>] [--binary]",
+      topic: "gpg")
+  }
+  try GPGFileCrypto.encrypt(
+    recipients: recipients, filePath: positional[0], outputPath: output, armor: armor)
 }
 
 do { try main(Array(CommandLine.arguments.dropFirst())) } catch let error as UsageError {

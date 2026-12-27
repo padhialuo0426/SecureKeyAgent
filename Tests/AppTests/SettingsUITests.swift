@@ -92,8 +92,8 @@ import Testing
   walk(host)
 
   #expect(!labels.contains(ServicesView.title))
-  // Sidebar has only All Keys + Libraries header + 3 providers (5 rows, no Services section).
-  #expect(outlineRowCounts.contains(5))
+  // Sidebar has All Keys + Libraries header + 3 providers + Contacts header + GPG Contacts (7 rows, no Services section).
+  #expect(outlineRowCounts.contains(7))
 
   // Verify SidebarFooter clicking service status routes directly to Settings -> Services.
   let nav = SettingsNavigation()

@@ -9,12 +9,15 @@ import Foundation
 final class UnifiedSSHAgent: @unchecked Sendable {
   enum Entry {
     case keychain(SSHIdentity)
+    case keychainCert(SSHIdentity, SSHIdentity)
     case named(SSHIdentity)
+    case namedCert(SSHIdentity, SSHIdentity)
     case enclave(EnclaveKey, SSHIdentity)
 
     var identity: SSHIdentity {
       switch self {
       case .keychain(let id), .named(let id), .enclave(_, let id): id
+      case .keychainCert(_, let cert), .namedCert(_, let cert): cert
       }
     }
   }
@@ -36,6 +39,9 @@ final class UnifiedSSHAgent: @unchecked Sendable {
       for name in names {
         if let id = try? SSHKeychain.read(name).identity {
           append(.keychain(id))
+          if let cert = SSHCertificateStore.agentIdentity(for: id) {
+            append(.keychainCert(id, cert))
+          }
         }
       }
     }
@@ -43,6 +49,9 @@ final class UnifiedSSHAgent: @unchecked Sendable {
       for name in names {
         if let id = try? NamedSSH.read(name) {
           append(.named(id))
+          if let cert = SSHCertificateStore.agentIdentity(for: id) {
+            append(.namedCert(id, cert))
+          }
         }
       }
     }
@@ -89,15 +98,35 @@ final class UnifiedSSHAgent: @unchecked Sendable {
     return combined
   }
 
+  /// Rewrite a certificate `SIGN_REQUEST` packet so the underlying private-key pool
+  /// signs the identical payload and flags using the base key's blob.
+  private static func rewriteSignPacket(_ packet: Data, from certBlob: Data, to baseBlob: Data)
+    -> Data
+  {
+    let oldPrefix = Data([13]) + SSHFrame.field(certBlob)
+    guard packet.starts(with: oldPrefix) else { return packet }
+    return Data([13]) + SSHFrame.field(baseBlob) + packet.dropFirst(oldPrefix.count)
+  }
+
   private func sign(_ entry: Entry, packet: Data, peer: SigningPeer?) throws -> Data {
     switch entry {
     case .keychain(let id):
       return try ActivityLog.track(.sshSign, key: id.fingerprint) {
         try pool.sign(id, packet, peer: peer)
       }
+    case .keychainCert(let id, let cert):
+      let rewritten = Self.rewriteSignPacket(packet, from: cert.blob, to: id.blob)
+      return try ActivityLog.track(.sshSign, key: id.fingerprint) {
+        try pool.sign(id, rewritten, peer: peer)
+      }
     case .named(let id):
       return try ActivityLog.track(.sshSign, key: id.fingerprint) {
         try filePool(for: id).sign(packet, peer: peer)
+      }
+    case .namedCert(let id, let cert):
+      let rewritten = Self.rewriteSignPacket(packet, from: cert.blob, to: id.blob)
+      return try ActivityLog.track(.sshSign, key: id.fingerprint) {
+        try filePool(for: id).sign(rewritten, peer: peer)
       }
     case .enclave(let item, let id):
       return try ActivityLog.track(.sshSign, key: KeyManagerCLI.fingerprint(item.publicBytes)) {

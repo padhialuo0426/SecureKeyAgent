@@ -24,7 +24,6 @@ struct InspectionResult: Identifiable {
 struct BackupReportView: View {
   let result: InspectionResult
   @Environment(\.dismiss) private var dismiss
-  static var title: String { tr("Check Backup…", "检查备份…", "檢查備份…", "バックアップを確認…", "백업 확인…") }
   var body: some View {
     VStack(alignment: .leading, spacing: 15) {
       Label(

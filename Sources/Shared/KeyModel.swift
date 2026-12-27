@@ -13,6 +13,11 @@ public enum Provider: String, Codable, CaseIterable, Identifiable, Sendable {
   }
 }
 public struct Algorithm: Codable, Identifiable, Hashable, Sendable {
+  public enum CompatibilityTier: String, Sendable {
+    case standardV4
+    case gnupg25PQ
+    case rfc9580
+  }
   public let id: String
   public let title: String
   public let roles: [String]
@@ -20,6 +25,11 @@ public struct Algorithm: Codable, Identifiable, Hashable, Sendable {
   public let external: Bool
   public let pq: Bool
   public var ietf: Bool { id.hasPrefix("ietf") || id.hasPrefix("mlk") }
+  public var gpgCompatibility: CompatibilityTier {
+    if ietf { return .rfc9580 }
+    if pq { return .gnupg25PQ }
+    return .standardV4
+  }
   public init(
     _ id: String, _ title: String, _ roles: [String], sizes: [Int] = [],
     external: Bool = false, pq: Bool = false
@@ -30,6 +40,43 @@ public struct Algorithm: Codable, Identifiable, Hashable, Sendable {
     self.sizes = sizes
     self.external = external
     self.pq = pq
+  }
+}
+
+public struct KeyMetadata: Codable, Equatable, Hashable, Sendable {
+  public var note: String
+  public var hosts: [String]
+  public init(note: String = "", hosts: [String] = []) {
+    self.note = note
+    self.hosts = hosts
+  }
+  public var isEmpty: Bool {
+    note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hosts.isEmpty
+  }
+}
+
+public struct SSHCertInfo: Codable, Equatable, Hashable, Sendable {
+  public let keyID: String
+  public let certType: String
+  public let caFingerprint: String
+  public let principals: [String]
+  public let validAfter: Int
+  public let validBefore: Int
+  public let serial: String
+  public init(
+    keyID: String, certType: String, caFingerprint: String, principals: [String],
+    validAfter: Int, validBefore: Int, serial: String
+  ) {
+    self.keyID = keyID
+    self.certType = certType
+    self.caFingerprint = caFingerprint
+    self.principals = principals
+    self.validAfter = validAfter
+    self.validBefore = validBefore
+    self.serial = serial
+  }
+  public func isExpired(at now: Date = .now) -> Bool {
+    validBefore > 0 && Double(validBefore) <= now.timeIntervalSince1970
   }
 }
 public struct KeyInfo: Codable, Identifiable, Sendable {
@@ -54,6 +101,30 @@ public struct KeyInfo: Codable, Identifiable, Sendable {
   public var sessions: [AccessSession]?
   public var temporaryGrant: Bool?
   public var temporaryAvailable: Bool?
+  public var note: String?
+  public var hosts: [String]?
+  public var sshCertificate: SSHCertInfo?
+  public var isContact: Bool?
+  public var isPublicContact: Bool { isContact == true }
+  public var canSignFiles: Bool {
+    guard !isRevoked, level != "deny", hasPrivateMaterial != false, !isPublicContact else {
+      return false
+    }
+    if protection == "enclave" && roles.contains("sign") { return true }
+    if provider == .gpg && roles.contains("sign") { return true }
+    if provider == .ssh && roles.contains("sign") { return true }
+    return false
+  }
+  public var canEncryptFiles: Bool {
+    guard provider == .gpg, !isRevoked else { return false }
+    return roles.contains("encr")
+  }
+  public var canDecryptFiles: Bool {
+    guard provider == .gpg, !isRevoked, level != "deny", hasPrivateMaterial != false,
+      !isPublicContact
+    else { return false }
+    return roles.contains("encr")
+  }
   public var supportsSession: Bool {
     ["ssh", "named", "gpg"].contains(protection)
   }
@@ -257,8 +328,8 @@ public enum ManagerBuild {
   public static let identifier =
     production ? "local.SecureKeyAgent.manager" : "local.SecureKeyAgent.preview"
   public static let helper = "skamgr"
-  public static let version = "1.5.0"
-  public static let build = "21"
+  public static let version = "1.6.0"
+  public static let build = "22"
   public static let vaultChangedNotification = identifier + ".vaultDidChange"
   public static let mainDirectory = ".local/share/secure-key-agent"
   public static let previewDirectory = "Library/Application Support/SecureKeyAgent Preview"
@@ -337,9 +408,9 @@ public struct SecurityHealth: Codable, Sendable, Equatable {
 public struct ActivityEntry: Codable, Identifiable, Sendable {
   public enum Action: String, Codable, CaseIterable, Sendable {
     case sshSign, gpgSign, gpgDecrypt, deviceSign
+    case gpgEncrypt, sshFileSign, sshCert, metadata, contactImport, fidoImport
     case create, verify, importKey, publicExport, privateExport, delete, policy, lock
-    case revoke, expiry, revocationExport, backup, restore, inspect, portableBackup,
-      portableRestore, portableCheck
+    case revoke, expiry, revocationExport, backup, restore, inspect, portableBackup
     case rotateCheck, retire
   }
   public let id: UUID

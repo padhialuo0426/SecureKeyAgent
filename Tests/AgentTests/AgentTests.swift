@@ -63,7 +63,7 @@ import Testing
   let sign = TouchIDPrompt.ssh("project", "SHA256:abcdefghijklmnop")
   #expect(sign.reason(.en) == "sign with the SSH key “project” (SHA256:abcdefghijkl…)")
   #expect(sign.reason(.simplified).contains("使用 SSH 密钥“project”签名"))
-  let operations: [TouchIDPrompt] = [sign, .gpg, .file(4, "abcd"), .signTest, .kemTest]
+  let operations: [TouchIDPrompt] = [sign, .file(4, "abcd"), .signTest, .kemTest]
   for operation in operations {
     for language in PromptLanguage.allCases {
       let value = operation.reason(language)

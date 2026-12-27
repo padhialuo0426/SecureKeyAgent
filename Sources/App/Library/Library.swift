@@ -183,15 +183,20 @@ struct Draft: Identifiable {
   var inventory: Inventory?
   var selected: String?
   var filter: KeyModel.Provider?
+  var showingContacts = false
   var search = ""
   var draft: Draft?
   private let hardware = DeviceSessions()
   var pending: KeyAction?
   var exporting: KeyInfo?
+  var editingMetadata: KeyInfo?
+  var encryptingRecipient: KeyInfo?
+  var pendingContactRemoval: KeyInfo?
   var rotation: RotationPlan?
-  var importing = false
+  var importKind: SSHImportView.Kind?
   var showBackup = false
   var activity = false
+  let expiryMonitor = ExpiryMonitor()
   func activityEntries() async throws -> [ActivityEntry] {
     let data = try await call(["_activity"])
     return try JSONDecoder().decode([ActivityEntry].self, from: data)
@@ -247,6 +252,7 @@ struct Draft: Identifiable {
   var busy = false
   var busyMessage = ""
   var problem: String?
+  var verificationResult: String?
   var notice = "" {
     didSet {
       noticeTask?.cancel()
@@ -260,13 +266,14 @@ struct Draft: Identifiable {
   }
   @ObservationIgnored private var noticeTask: Task<Void, Never>?
   var keys: [KeyInfo] { inventory?.keys ?? [] }
+  var ownKeys: [KeyInfo] { keys.filter { !$0.isPublicContact } }
+  var contactKeys: [KeyInfo] { keys.filter { $0.isPublicContact } }
   var visible: [KeyInfo] {
-    keys.filter { k in
-      (filter == nil || filter == k.provider)
-        && (search.isEmpty
-          || [k.name, k.algorithm, k.fingerprint].contains {
-            $0.localizedStandardContains(search)
-          })
+    let base = showingContacts ? contactKeys : ownKeys.filter { filter == nil || filter == $0.provider }
+    guard !search.isEmpty else { return base }
+    return base.filter { k in
+      let haystack = [k.name, k.algorithm, k.fingerprint, k.note ?? ""] + (k.hosts ?? [])
+      return haystack.contains { $0.localizedStandardContains(search) }
     }
   }
   var current: KeyInfo? {
@@ -302,6 +309,7 @@ struct Draft: Identifiable {
         result.keys[i].temporaryGrant = true
       }
       inventory = result
+      expiryMonitor.update(from: result.keys)
     } catch {
       inventory = nil
       throw error
@@ -326,6 +334,7 @@ struct Draft: Identifiable {
         }
         guard !Task.isCancelled, !self.busy else { return }
         self.inventory = result
+        self.expiryMonitor.update(from: result.keys)
       } catch {
         // Silent background sync must never interrupt active UI or wipe displayed keys.
       }
@@ -339,6 +348,12 @@ struct Draft: Identifiable {
         "操作は完了しました。再試行の前に更新してください。", "작업이 완료되었습니다. 다시 시도하기 전에 새로 고치세요.")
       throw RequestError(text + "\n" + error.localizedDescription)
     }
+  }
+  func focusOwnKey(provider: KeyModel.Provider, id: String? = nil) {
+    showingContacts = false
+    filter = provider
+    search = ""
+    if let id { selected = id }
   }
   func create(_ arguments: [String]) {
     guard !busy else { return }
@@ -356,9 +371,7 @@ struct Draft: Identifiable {
             "已生成密钥，但列表未显示。请先刷新，避免重复生成。", "已產生金鑰，請重新整理。", "鍵を作成しました。更新してください。",
             "키가 생성되었습니다. 새로 고치세요."))
       }
-      self.search = ""
-      self.filter = added.provider
-      self.selected = added.id
+      self.focusOwnKey(provider: added.provider, id: added.id)
       if let rotating,
         let old = self.keys.first(where: {
           $0.id == rotating.id && $0.fingerprint == rotating.fingerprint
@@ -376,13 +389,13 @@ struct Draft: Identifiable {
       try await self.update()
     }
   }
-  func useHardware(_ key: KeyInfo, command: [String]) {
+  func useHardware(_ key: KeyInfo, command: [String], notice: String? = nil) {
     run {
       do { try await self.hardware.perform(key, command: command) } catch {
         try? await self.update()
         throw error
       }
-      self.notice = tr("Verified", "验证成功", "驗證成功", "検証済み", "확인됨")
+      self.notice = notice ?? tr("Verified", "验证成功", "驗證成功", "検証済み", "확인됨")
     }
   }
   func confirmAction(_ action: KeyAction, args: [String]) {
@@ -411,9 +424,7 @@ struct Draft: Identifiable {
       _ = try await Backend.send(
         ["ssh", "import", name, path, "--passphrase-stdin"], password: passphrase)
       try await self.reloadAfterChange()
-      self.filter = .ssh
-      self.search = ""
-      self.selected = "ssh:" + name
+      self.focusOwnKey(provider: .ssh, id: "ssh:" + name)
       self.notice = tr("Completed", "操作成功", "操作成功", "完了しました", "완료됨")
     }
   }
@@ -426,8 +437,7 @@ struct Draft: Identifiable {
       _ = try await Backend.send(
         ["gpg", "import", path, "--passphrase-stdin"], password: passphrase)
       try await self.reloadAfterChange()
-      self.filter = .gpg
-      self.search = ""
+      self.focusOwnKey(provider: .gpg)
       self.notice = tr("Completed", "操作成功", "操作成功", "完了しました", "완료됨")
     }
   }
@@ -449,12 +459,9 @@ struct Draft: Identifiable {
       }
       try await self.reloadAfterChange()
       if args.starts(with: ["ssh", "import"]), args.count >= 3 {
-        self.filter = .ssh
-        self.search = ""
-        self.selected = "ssh:" + args[2]
+        self.focusOwnKey(provider: .ssh, id: "ssh:" + args[2])
       } else if args.starts(with: ["gpg", "import"]) {
-        self.filter = .gpg
-        self.search = ""
+        self.focusOwnKey(provider: .gpg)
       }
       if args.first == "_certificate" && args[1] != "export" {
         self.notice = tr(
@@ -529,19 +536,194 @@ struct Draft: Identifiable {
       self.notice = tr("Public key saved", "公钥已保存", "已儲存公開金鑰", "公開鍵を保存しました", "공개 키 저장됨")
     }
   }
-  func file(_ key: KeyInfo, sign: Bool) {
+  func signFile(with key: KeyInfo) {
+    let open = NSOpenPanel()
+    open.message = tr("Choose the file to sign", "选择要签署的原文件", "選取要簽署的原始檔案", "署名するファイルを選択", "서명할 파일 선택")
+    open.canChooseDirectories = false
+    open.resolvesAliases = false
+    guard open.runModal() == .OK, let source = open.url else { return }
+    let save = NSSavePanel()
+    save.message = tr("Save detached signature", "保存独立签名文件", "儲存分離式簽章檔", "分離署名を保存", "분리된 서명 저장")
+    save.nameFieldStringValue = source.lastPathComponent + (key.provider == .gpg ? ".asc" : ".sig")
+    guard save.runModal() == .OK, let dest = save.url else { return }
+
+    switch key.provider {
+    case .gpg:
+      perform(["gpg", "sign-file", key.id, source.path, "-o", dest.path])
+    case .ssh:
+      perform(["ssh", "sign", key.id, source.path, "-o", dest.path])
+    case .enclave:
+      if key.level == "auto" {
+        useHardware(
+          key, command: ["sign", source.path, dest.path],
+          notice: tr("File signed", "文件签名完成", "檔案簽署完成", "ファイルに署名しました", "파일 서명 완료"))
+      } else {
+        perform(["enclave", "sign", key.id, source.path, dest.path])
+      }
+    }
+  }
+
+  func verifyFile(with key: KeyInfo) {
     let open = NSOpenPanel()
     open.message = tr("Choose the original file", "选择原文件", "選擇原始檔案", "元のファイルを選択", "원본 파일 선택")
+    open.canChooseDirectories = false
+    open.resolvesAliases = false
     guard open.runModal() == .OK, let source = open.url else { return }
-    let panel: NSSavePanel = sign ? NSSavePanel() : NSOpenPanel()
-    panel.message = tr("Detached signature", "独立签名文件", "分離式簽章檔", "分離署名", "분리된 서명")
-    if sign { panel.nameFieldStringValue = source.lastPathComponent + ".sig" }
-    guard panel.runModal() == .OK, let url = panel.url else { return }
-    if sign && key.provider == .enclave && key.level == "auto" {
-      useHardware(key, command: ["sign", source.path, url.path])
-      return
+    let sigPanel = NSOpenPanel()
+    sigPanel.message = tr("Choose the detached signature file (.asc / .sig)", "选择独立签名文件（.asc / .sig）", "選取分離式簽章檔（.asc / .sig）", "分離署名ファイルを選択（.asc / .sig）", "분리된 서명 파일 선택(.asc / .sig)")
+    sigPanel.canChooseDirectories = false
+    sigPanel.resolvesAliases = false
+    guard sigPanel.runModal() == .OK, let sig = sigPanel.url else { return }
+
+    run {
+      let args: [String]
+      switch key.provider {
+      case .gpg: args = ["gpg", "verify-file", source.path, sig.path]
+      case .ssh: args = ["ssh", "verify", key.id, source.path, sig.path]
+      case .enclave: args = ["enclave", "verify", key.id, source.path, sig.path]
+      }
+      let out = try await self.call(args)
+      let msg = String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+      self.verificationResult =
+        msg.isEmpty
+        ? tr(
+          "Signature is valid.", "验签通过，签名有效。", "驗證成功，簽章有效。",
+          "署名の検証に成功しました。", "서명이 유효하게 확인되었습니다.")
+        : msg
     }
-    perform(["enclave", sign ? "sign" : "verify", key.id, source.path, url.path])
+  }
+
+  func gpgEncryptFile(recipients: [String], source: String, destination: String, armor: Bool) {
+    var args = ["gpg", "encrypt-file"]
+    for r in recipients { args += ["-r", r] }
+    args += [source, "-o", destination]
+    if !armor { args.append("--binary") }
+    run {
+      _ = try await self.call(args)
+      self.notice = tr("File encrypted", "文件加密完成", "檔案加密完成", "ファイルを暗号化しました", "파일 암호화 완료")
+    }
+  }
+
+  func gpgDecryptFile() {
+    let open = NSOpenPanel()
+    open.message = tr("Choose the encrypted OpenPGP file (.asc / .gpg)", "选择加密的 OpenPGP 文件（.asc / .gpg）", "選取加密的 OpenPGP 檔案（.asc / .gpg）", "暗号化された OpenPGP ファイルを選択", "암호화된 OpenPGP 파일 선택")
+    open.canChooseDirectories = false
+    open.resolvesAliases = false
+    guard open.runModal() == .OK, let source = open.url else { return }
+    let save = NSSavePanel()
+    save.message = tr("Save decrypted file", "保存解密后的文件", "儲存解密後的檔案", "復号したファイルを保存", "복호화된 파일 저장")
+    var suggested = source.lastPathComponent
+    for ext in [".asc", ".gpg", ".pgp"] where suggested.lowercased().hasSuffix(ext) {
+      suggested.removeLast(ext.count)
+      break
+    }
+    save.nameFieldStringValue = suggested.isEmpty ? "decrypted" : suggested
+    guard save.runModal() == .OK, let dest = save.url else { return }
+    run {
+      _ = try await self.call(["gpg", "decrypt-file", source.path, dest.path])
+      self.notice = tr("File decrypted", "文件解密完成", "檔案解密完成", "ファイルを復号しました", "파일 복호화 완료")
+    }
+  }
+
+  func importGPGContact(path: String) {
+    run {
+      let data = try await self.call(["gpg", "import-contact", path])
+      try await self.reloadAfterChange()
+      self.showingContacts = true
+      self.filter = nil
+      self.search = ""
+      let firstID = String(decoding: data, as: UTF8.self)
+        .split(separator: "\n").first.map(String.init)
+      if let firstID { self.selected = firstID }
+      self.notice = tr("Contact public key imported", "联系人公钥已导入", "聯絡人公鑰已匯入", "連絡先の公開鍵を読み込みました", "연락처 공개 키 가져옴")
+    }
+  }
+
+  func removeContact(_ key: KeyInfo) {
+    let rootFpr = key.parent ?? key.fingerprint
+    run {
+      _ = try await self.call(["gpg", "remove-contact", rootFpr])
+      try await self.reloadAfterChange()
+      self.notice = tr("Contact removed", "联系人公钥已移除", "聯絡人公鑰已移除", "連絡先を削除しました", "연락처 제거됨")
+    }
+  }
+
+  func importFidoResidentKeys(prefix: String) {
+    struct ImportedResident: Decodable {
+      let name: String
+      let algorithm: String
+      let fingerprint: String
+    }
+
+    run(
+      status: tr(
+        "Touch your FIDO2 security key…", "请轻触 FIDO2 硬件安全密钥…", "請輕觸 FIDO2 硬體安全金鑰…",
+        "FIDO2 セキュリティキーにタッチしてください…", "FIDO2 보안 키를 터치하세요…")
+    ) {
+      let clean = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+      let args = clean.isEmpty ? ["ssh", "fido-import"] : ["ssh", "fido-import", "--prefix", clean]
+      let out = try await self.call(args)
+      let imported = try JSONDecoder().decode([ImportedResident].self, from: out)
+      try await self.reloadAfterChange()
+      if let first = imported.first {
+        self.focusOwnKey(provider: .ssh, id: "named:" + first.name)
+        let count = imported.count
+        self.notice = tr(
+          count == 1 ? "Imported 1 FIDO2 resident key" : "Imported \(count) FIDO2 resident keys",
+          "已导入 \(count) 把 FIDO2 常驻密钥",
+          "已匯入 \(count) 把 FIDO2 常駐金鑰",
+          "\(count) 件の FIDO2 常駐鍵を読み込みました",
+          "FIDO2 상주 키 \(count)개를 가져왔습니다")
+      } else {
+        self.focusOwnKey(provider: .ssh)
+        self.notice = tr(
+          "All resident FIDO2 keys on this device are already imported",
+          "设备上的常驻 FIDO2 密钥均已导入",
+          "裝置上的常駐 FIDO2 金鑰均已匯入",
+          "このデバイスの常駐 FIDO2 鍵はすべて読み込み済みです",
+          "이 기기의 상주 FIDO2 키는 모두 이미 가져왔습니다")
+      }
+    }
+  }
+
+  func saveMetadata(_ metadata: KeyMetadata, for key: KeyInfo) {
+    run {
+      let encoded = try JSONEncoder().encode(metadata).base64EncodedString()
+      _ = try await self.call(["meta", key.id, "--set-json", encoded])
+      try await self.reloadAfterChange()
+      self.notice = tr("Notes saved", "备注已保存", "備註已儲存", "メモを保存しました", "메모 저장됨")
+    }
+  }
+
+  func attachSSHCertificate(for key: KeyInfo) {
+    let open = NSOpenPanel()
+    open.message = tr("Choose an OpenSSH certificate (-cert.pub)", "选择 OpenSSH 证书文件（-cert.pub）", "選取 OpenSSH 憑證檔案（-cert.pub）", "OpenSSH 証明書（-cert.pub）を選択", "OpenSSH 인증서(-cert.pub) 선택")
+    open.showsHiddenFiles = true
+    open.canChooseDirectories = false
+    open.resolvesAliases = false
+    guard open.runModal() == .OK, let url = open.url else { return }
+    perform(["ssh", "cert", key.id, "set", url.path])
+  }
+
+  func removeSSHCertificate(for key: KeyInfo) {
+    perform(["ssh", "cert", key.id, "rm"])
+  }
+
+  func copyAuthorizedKeys(_ key: KeyInfo) {
+    run {
+      let data = try await self.call(["pub", key.id])
+      guard let text = String(data: data, encoding: .utf8),
+        let line = ConfigSnippets.authorizedKeysLine(publicKey: text)
+      else { throw RequestError("Public key is not text") }
+      self.copy(line)
+    }
+  }
+
+  func copySSHConfigSnippet(_ key: KeyInfo) {
+    let vaultRel = ManagerBuild.production ? "~/" + ManagerBuild.mainDirectory : "~/Library/Application Support/SecureKeyAgent Preview"
+    if let snippet = ConfigSnippets.sshConfigSnippet(for: key, vaultRelative: vaultRel) {
+      copy(snippet)
+    }
   }
 }
 

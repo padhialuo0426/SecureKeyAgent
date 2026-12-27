@@ -8,9 +8,10 @@ extension Envelope {
   // Old items have no policy marker. The Secure Enclave key's ACL is authoritative.
   var description: String { deviceOwner == true ? "device owner" : "original Touch ID" }
 
-  func unlock(reason: String, binding: Data, approval: SigningAuthorization? = nil) throws
-    -> SymmetricKey
-  {
+  func unlock(
+    reason: String, binding: Data, approval: SigningAuthorization? = nil,
+    context: LAContext? = nil
+  ) throws -> SymmetricKey {
     func decapsulate(_ ctx: LAContext) throws -> SymmetricKey {
       try WrappingKey(dataRepresentation: key, authenticationContext: ctx).decapsulate(ct)
     }
@@ -20,6 +21,8 @@ extension Envelope {
       approval.context.localizedReason = reason
       secret = try decapsulate(approval.context)
       try approval.approved()
+    } else if let context {
+      secret = try decapsulate(context)
     } else {
       secret = try authorize(reason, decapsulate)
     }

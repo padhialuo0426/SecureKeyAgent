@@ -27,11 +27,7 @@ enum GitConfig {
   ) -> String? {
     guard canConfigureSigning(key) else { return nil }
     if key.provider == .ssh || key.supportsEnclaveSSH {
-      guard
-        let line = publicKey?
-          .split(whereSeparator: \.isNewline)
-          .map({ $0.trimmingCharacters(in: .whitespaces) })
-          .first(where: { !$0.isEmpty })
+      guard let publicKey, let line = ConfigSnippets.authorizedKeysLine(publicKey: publicKey)
       else { return nil }
       return [
         "git config --global gpg.format ssh",

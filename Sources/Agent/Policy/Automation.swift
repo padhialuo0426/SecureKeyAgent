@@ -38,18 +38,29 @@ enum Automation {
     Data("SecureKeyAgent/auto/gpg/v1".utf8) + r.binding + Data(SHA256.hash(data: r.ciphertext))
   }
   // Only the signing capability is added. Export still uses the owner-protected record.
-  static func persistent(_ record: SSHRecord, desktop: DesktopGrant? = nil) throws -> Envelope {
+  static func persistent(
+    _ record: SSHRecord, desktop: DesktopGrant? = nil, context: LAContext? = nil,
+    warned: Bool = false
+  ) throws -> Envelope {
     let id = record.identity
-    try PolicyConsent.warning(id.name + " " + id.fingerprint, persistent: true, desktop: desktop)
+    if !warned {
+      try PolicyConsent.warning(id.name + " " + id.fingerprint, persistent: true, desktop: desktop)
+    }
     let secret = try record.wrapped.unlockFile(
-      reason: prompt(id.name + " " + id.fingerprint, persistent: true), binding: id.binding)
+      reason: prompt(id.name + " " + id.fingerprint, persistent: true), binding: id.binding,
+      context: context)
     return try wrap(secret, binding: binding(record))
   }
-  static func persistent(_ record: GPGRecord, desktop: DesktopGrant? = nil) throws -> Envelope {
+  static func persistent(
+    _ record: GPGRecord, desktop: DesktopGrant? = nil, context: LAContext? = nil,
+    warned: Bool = false
+  ) throws -> Envelope {
     let label = "GPG " + record.fingerprint
-    try PolicyConsent.warning(label, persistent: true, desktop: desktop)
+    if !warned {
+      try PolicyConsent.warning(label, persistent: true, desktop: desktop)
+    }
     let secret = try record.wrapped.unlockFile(
-      reason: prompt(label, persistent: true), binding: record.binding)
+      reason: prompt(label, persistent: true), binding: record.binding, context: context)
     return try wrap(secret, binding: binding(record))
   }
   static func wrap(_ secret: SymmetricKey, binding: Data) throws -> Envelope {
@@ -190,8 +201,8 @@ final class TemporaryGrants: @unchecked Sendable {
     if request == "targets" {
       let names: [String] = entries.compactMap { entry in
         switch entry {
-        case .keychain(let id): id.target
-        case .named(let id): id.namedTarget
+        case .keychain(let id), .keychainCert(let id, _): id.target
+        case .named(let id), .namedCert(let id, _): id.namedTarget
         case .enclave(let item, _): item.target
         }
       }

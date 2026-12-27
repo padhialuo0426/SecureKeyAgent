@@ -46,7 +46,9 @@ import SwiftUI
     }
     MenuBarExtra(
       "SecureKeyAgent",
-      systemImage: store.keys.contains(where: { $0.level == "auto" }) ? "lock.open.fill" : "key.fill",
+      systemImage: store.ownKeys.contains(where: { $0.level == "auto" })
+        ? "lock.open.fill"
+        : (store.expiryMonitor.urgentCount > 0 ? "calendar.badge.exclamationmark" : "key.fill"),
       isInserted: $showMenuBarExtra
     ) {
       MenuBarContent(
@@ -101,10 +103,23 @@ struct LibraryView: View {
   }
 
   private var all: String { tr("All Keys", "所有密钥", "所有金鑰", "すべての鍵", "모든 키") }
+  private var contactsTitle: String {
+    tr("GPG Contacts", "GPG 联系人公钥", "GPG 聯絡人公鑰", "GPG 連絡先", "GPG 연락처")
+  }
+
+  private var columnTitle: String {
+    if store.showingContacts { return contactsTitle }
+    return store.filter?.title ?? all
+  }
 
   private var columnSubtitle: String {
     guard store.inventory != nil else { return "" }
     let count = store.visible.count
+    if store.showingContacts {
+      return tr(
+        count == 1 ? "1 public certificate" : "\(count) public certificates",
+        "\(count) 份联系人证书", "\(count) 份聯絡人憑證", "\(count) 件の公開証明書", "공개 인증서 \(count)개")
+    }
     return tr(
       count == 1 ? "1 key" : "\(count) keys", "\(count) 把密钥", "\(count) 把金鑰", "\(count) 件の鍵",
       "키 \(count)개")
@@ -114,7 +129,7 @@ struct LibraryView: View {
     @Bindable var model = store
     NavigationSplitView(columnVisibility: $columnVisibility) {
       List(selection: $sidebarSelection) {
-        Label(all, systemImage: "key.fill").badge(store.keys.count).tag("all")
+        Label(all, systemImage: "key.fill").badge(store.ownKeys.count).tag("all")
         Section(tr("Libraries", "密钥库", "金鑰庫", "ライブラリ", "라이브러리")) {
           ForEach(KeyModel.Provider.allCases) { p in
             Label {
@@ -122,8 +137,17 @@ struct LibraryView: View {
             } icon: {
               Image(systemName: p.icon).foregroundStyle(p.color)
             }
-            .badge(store.keys.filter { $0.provider == p }.count).tag(p.rawValue)
+            .badge(store.ownKeys.filter { $0.provider == p }.count).tag(p.rawValue)
           }
+        }
+        Section(tr("Contacts", "联系人", "聯絡人", "連絡先", "연락처")) {
+          Label {
+            Text(contactsTitle)
+          } icon: {
+            Image(systemName: "person.crop.circle").foregroundStyle(.blue)
+          }
+          .badge(store.contactKeys.filter { $0.parent == nil }.count)
+          .tag("contacts")
         }
       }
       .listStyle(.sidebar)
@@ -136,14 +160,28 @@ struct LibraryView: View {
         )
       }
       .onChange(of: sidebarSelection) {
-        let next = KeyModel.Provider(rawValue: sidebarSelection)
-        guard store.filter != next else { return }
-        store.filter = next
-        store.selected = nil
-        store.search = ""
+        if sidebarSelection == "contacts" {
+          guard !store.showingContacts else { return }
+          store.showingContacts = true
+          store.filter = nil
+          store.selected = nil
+          store.search = ""
+        } else {
+          let next = KeyModel.Provider(rawValue: sidebarSelection)
+          guard store.showingContacts || store.filter != next else { return }
+          store.showingContacts = false
+          store.filter = next
+          store.selected = nil
+          store.search = ""
+        }
       }
       .onChange(of: store.filter) {
+        guard !store.showingContacts else { return }
         let expected = store.filter?.rawValue ?? "all"
+        if sidebarSelection != expected { sidebarSelection = expected }
+      }
+      .onChange(of: store.showingContacts) {
+        let expected = store.showingContacts ? "contacts" : (store.filter?.rawValue ?? "all")
         if sidebarSelection != expected { sidebarSelection = expected }
       }
       .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
@@ -159,6 +197,12 @@ struct LibraryView: View {
     } detail: {
       VStack(spacing: 0) {
         Divider()
+        if store.expiryMonitor.hasWarnings && !store.showingContacts {
+          ExpiryWarningBar(items: store.expiryMonitor.items) {
+            store.overview = .expiry
+          }
+          Divider()
+        }
         if store.inventory == nil {
           if store.busy {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -168,7 +212,11 @@ struct LibraryView: View {
           }
         } else if store.visible.isEmpty {
           if store.search.isEmpty {
-            WelcomeView(store: store)
+            if store.showingContacts {
+              ContactsEmptyView(store: store)
+            } else {
+              WelcomeView(store: store)
+            }
           } else {
             ContentUnavailableView.search(text: store.search)
               .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -177,7 +225,7 @@ struct LibraryView: View {
           KeyBrowser(store: store, defaults: defaults)
         }
       }
-      .navigationTitle(store.filter?.title ?? all)
+      .navigationTitle(columnTitle)
       .navigationSubtitle(columnSubtitle)
       .overlay(alignment: .bottomTrailing) {
         LibraryStatusOverlay(store: store)
@@ -191,7 +239,13 @@ struct LibraryView: View {
             .disabled(store.inventory == nil)
 
             Button(SSHImportView.title, systemImage: "square.and.arrow.down") {
-              store.importing = true
+              if store.showingContacts {
+                store.importKind = .contact
+              } else if store.filter == .gpg {
+                store.importKind = .gpg
+              } else {
+                store.importKind = .ssh
+              }
             }
             .help(SSHImportView.title)
             .disabled(store.inventory == nil)
@@ -243,6 +297,22 @@ struct LibraryView: View {
       )
       .searchPresentationToolbarBehavior(.avoidHidingContent)
       .background { ToolbarSearchStabilizer() }
+      .alert(
+        tr("Signature Verified", "验签通过", "驗證成功", "署名を検証しました", "서명 확인됨"),
+        isPresented: Binding(
+          get: { store.verificationResult != nil },
+          set: { if !$0 { store.verificationResult = nil } })
+      ) {
+        if let result = store.verificationResult {
+          Button(tr("Copy", "复制", "複製", "コピー", "복사")) {
+            store.copy(result)
+            store.verificationResult = nil
+          }
+        }
+        Button("OK") { store.verificationResult = nil }
+      } message: {
+        Text(store.verificationResult ?? "")
+      }
     }
     .navigationSplitViewStyle(.balanced)
     .onKeyPress(.escape) {
@@ -288,8 +358,10 @@ struct LibraryView: View {
     .sheet(item: $model.certificateReview) { CertificateSheet(request: $0, store: store) }
     .sheet(item: $model.overview) { LibraryOverview(store: store, settingsNav: settingsNav, tab: $0) }
     .sheet(item: $model.inspection) { BackupReportView(result: $0) }
-    .sheet(isPresented: $model.importing) { SSHImportView(store: store) }
+    .sheet(item: $model.importKind) { SSHImportView(store: store, initialKind: $0) }
     .sheet(item: $model.exporting) { PrivateExportView(key: $0, store: store) }
+    .sheet(item: $model.editingMetadata) { KeyMetadataSheet(key: $0, store: store) }
+    .sheet(item: $model.encryptingRecipient) { GPGEncryptSheet(initialRecipient: $0, store: store) }
     .sheet(item: $model.pending) { KeyConfirmation(action: $0, store: store) }
     .sheet(item: $model.draft) { draft in Generator(store: store, draft: draft) }
     .alert(
@@ -381,190 +453,71 @@ private struct WelcomeView: View {
   }
 }
 
-struct Inspector: View {
-  let store: Library
-  let key: KeyInfo
-  @ViewState private var copiedFingerprint = false
+private struct ExpiryWarningBar: View {
+  let items: [ExpiringKeyItem]
+  let onReview: () -> Void
+
+  private var urgent: Bool { items.contains { $0.severity >= .urgent } }
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 14) {
-        HStack(spacing: 14) {
-          Emblem(provider: key.provider, size: 48)
-          VStack(alignment: .leading, spacing: 3) {
-            Text(key.name).font(.title2.bold()).textSelection(.enabled)
-            Text(key.provider.title + "  ·  " + key.algorithm).foregroundStyle(.secondary)
-          }
-        }
-        Divider()
-        Text(key.roles.map(roleName).joined(separator: "  ·  ")).font(.headline)
-        if key.provider == .gpg {
-          TimelineView(.periodic(from: .now, by: 60)) { clock in
-            ExpiryLabel(key: key, now: clock.date)
-          }
-          if let owner = key.parent {
-            Button("↳ " + String(owner.suffix(16))) {
-              store.search = ""
-              store.selected = "gpg:" + owner
-            }.buttonStyle(.link)
-          }
-        }
-        VStack(alignment: .leading, spacing: 8) {
-          HStack {
-            Text(tr("Fingerprint", "指纹", "指紋", "フィンガープリント", "지문"))
-              .font(.caption).foregroundStyle(.secondary)
-            Spacer()
-            Button {
-              store.copy(key.fingerprint)
-              copiedFingerprint = true
-            } label: {
-              Label(
-                copiedFingerprint
-                  ? tr("Copied", "已复制", "已複製", "コピー済み", "복사됨")
-                  : tr("Copy fingerprint", "复制指纹", "複製指紋", "指紋をコピー", "지문 복사"),
-                systemImage: copiedFingerprint ? "checkmark" : "doc.on.doc"
-              )
-              .labelStyle(.iconOnly)
-              .foregroundStyle(copiedFingerprint ? Color.green : Color.primary)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help(tr("Copy fingerprint", "复制指纹", "複製指紋", "指紋をコピー", "지문 복사"))
-          }
-          Text(key.fingerprint).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(12)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
-        .task(id: copiedFingerprint) {
-          guard copiedFingerprint else { return }
-          try? await Task.sleep(for: .seconds(1.5))
-          if !Task.isCancelled { copiedFingerprint = false }
-        }
-        if key.provider == .ssh {
-          Text(sshSource(key.protection)).foregroundStyle(.secondary)
-          if key.keychainSealed == false {
-            Button(
-              tr(
-                "Migrate to Keychain (ML-KEM-1024 + AES-256-GCM)",
-                "无损迁移至钥匙串（ML-KEM-1024 + AES-256-GCM）",
-                "無損遷移至鑰匙圈（ML-KEM-1024 + AES-256-GCM）",
-                "キーチェーンへ移行（ML-KEM-1024 + AES-256-GCM）",
-                "키체인으로 마이그레이션 (ML-KEM-1024 + AES-256-GCM)"),
-              systemImage: "lock.shield"
-            ) {
-              store.perform(["ssh", "migrate", key.name])
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-          }
-        } else if key.provider == .gpg, key.keychainSealed == true {
-          Text(
-            tr(
-              "Keychain · ML-KEM-1024 + AES-256-GCM", "钥匙串 · ML-KEM-1024 + AES-256-GCM",
-              "鑰匙圈 · ML-KEM-1024 + AES-256-GCM", "キーチェーン · ML-KEM-1024 + AES-256-GCM",
-              "키체인 · ML-KEM-1024 + AES-256-GCM")
-          )
-          .font(.callout)
-          .foregroundStyle(.secondary)
-        }
-        PolicyControl(key: key, store: store)
-        if key.canRotate {
-          Button(RotationPlan.title, systemImage: "arrow.triangle.2.circlepath") {
-            store.rotation = RotationPlan(old: key)
-          }.buttonStyle(.bordered)
-        }
-        Divider()
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: 10) { exportButtons }
-          VStack(alignment: .leading, spacing: 8) { exportButtons }
-        }
-        if key.hasPrivateMaterial == false {
-          Text(tr("Public key only", "仅有公钥", "僅有公開金鑰", "公開鍵のみ", "공개 키만 있음")).font(.callout)
-        }
-        if key.hardwareBound {
-          Label(PrivateExportView.unavailable, systemImage: "info.circle").font(.callout)
-            .foregroundStyle(.secondary)
-        }
-        if key.supportsEnclaveSSH {
-          Label(
-            tr(
-              "Available over SSH agent (ecdsa-sha2-nistp256). Private key never leaves Secure Enclave.",
-              "已直接接入 SSH 代理（ecdsa-sha2-nistp256），私钥永不离开安全隔区。",
-              "已直接接入 SSH 代理（ecdsa-sha2-nistp256），私鑰永不離開安全隔離區。",
-              "SSH エージェント（ecdsa-sha2-nistp256）で利用可能。秘密鍵は Secure Enclave 外に出ません。",
-              "SSH 에이전트(ecdsa-sha2-nistp256)에서 사용 가능. 개인 키는 Secure Enclave 밖으로 나가지 않습니다."),
-            systemImage: "cpu"
-          )
-          .font(.callout)
-          .foregroundStyle(.secondary)
-        }
-        if GitConfig.canConfigureSigning(key) {
-          Button(GitConfig.title, systemImage: "chevron.left.forwardslash.chevron.right") {
-            store.copyGitConfig(key)
-          }.buttonStyle(.bordered)
-        }
-        if key.provider == .ssh {
-          Button(Library.krlTitle, systemImage: "key.slash") { store.exportKRL(key) }
-            .buttonStyle(.bordered)
-        }
-        if key.provider == .gpg && !key.isRevoked {
-          Menu(
-            tr("Manage Certificate", "管理证书", "管理憑證", "証明書を管理", "인증서 관리"),
-            systemImage: "checkmark.seal"
-          ) {
-            CertificateActions(key: key, store: store)
-          }.menuStyle(.button).fixedSize()
-        }
-        if key.provider == .gpg && key.parent == nil && !key.isRevoked {
-          Button(tr("Add Subkey…", "添加子密钥…", "新增子金鑰…", "副鍵を追加…", "하위 키 추가…")) {
-            store.draft = Draft(provider: .gpg, parent: key)
-          }.buttonStyle(.bordered).disabled(key.level == "deny" || key.hasPrivateMaterial == false)
-        }
-        if ["ssh", "named", "enclave"].contains(key.protection) {
-          Button(tr("Check Key Pair", "验证密钥对", "驗證金鑰組", "鍵ペアを確認", "키 쌍 확인")) {
-            store.check(key)
-          }.buttonStyle(.bordered).disabled(key.level == "deny" || key.hasPrivateMaterial == false)
-        }
-        if key.protection == "enclave" && key.roles.contains("sign") {
-          HStack(spacing: 10) {
-            Button(tr("Sign File…", "签署文件…", "簽署檔案…", "ファイルに署名…", "파일 서명…")) {
-              store.file(key, sign: true)
-            }.buttonStyle(.bordered).disabled(key.level == "deny" || key.hasPrivateMaterial == false)
-            Button(tr("Verify…", "验签…", "驗證簽章…", "署名を検証…", "서명 확인…")) {
-              store.file(key, sign: false)
-            }.buttonStyle(.bordered)
-          }
-        }
-        Divider()
-        Button(role: .destructive) {
-          store.confirm(.delete, key: key)
-        } label: {
-          Label(KeyContextMenu.deleteTitle, systemImage: "trash")
-        }.buttonStyle(RemoveKeyButtonStyle())
-      }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
-    }.frame(maxWidth: .infinity)
+    HStack(spacing: Layout.sm) {
+      Image(systemName: "calendar.badge.exclamationmark")
+        .foregroundStyle(urgent ? Color.removalText : Color.orange)
+      Text(
+        items.count == 1
+          ? tr(
+            "\(items[0].key.name) (\(items[0].kind)) is expiring or expired.",
+            "\(items[0].key.name)（\(items[0].kind)）即将到期或已过期。",
+            "\(items[0].key.name)（\(items[0].kind)）即將到期或已過期。",
+            "\(items[0].key.name)（\(items[0].kind)）の有効期限が間近または期限切れです。",
+            "\(items[0].key.name)(\(items[0].kind))가 만료되었거나 곧 만료됩니다.")
+          : tr(
+            "\(items.count) keys or certificates are expiring soon or expired.",
+            "有 \(items.count) 把密钥或证书即将到期或已过期。",
+            "有 \(items.count) 把金鑰或憑證即將到期或已過期。",
+            "\(items.count) 件の鍵または証明書の有効期限が間近または期限切れです。",
+            "키 또는 인증서 \(items.count)개가 만료되었거나 곧 만료됩니다.")
+      )
+      .font(.callout)
+      .lineLimit(1)
+      Spacer(minLength: Layout.sm)
+      Button(tr("Review", "查看", "檢視", "確認", "확인"), action: onReview)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+    .padding(.horizontal, Layout.md)
+    .padding(.vertical, 8)
+    .background((urgent ? Color.red : Color.orange).opacity(0.08))
   }
+}
 
-  @ViewBuilder private var exportButtons: some View {
-    if key.provider == .ssh || key.provider == .gpg || key.supportsEnclaveSSH {
+private struct ContactsEmptyView: View {
+  let store: Library
+
+  var body: some View {
+    ContentUnavailableView {
+      Label(
+        tr("No GPG Contacts", "暂无 GPG 联系人公钥", "暫無 GPG 聯絡人公鑰", "GPG 連絡先なし", "GPG 연락처 없음"),
+        systemImage: "person.crop.circle.badge.plus"
+      )
+    } description: {
+      Text(
+        tr(
+          "Import someone's OpenPGP public certificate (.asc or .gpg) to encrypt files for them or verify their detached signatures.",
+          "导入他人的 OpenPGP 公钥证书（.asc 或 .gpg），即可在 GUI 里给对方加密文件或验证对方签发的文件签名。",
+          "匯入他人的 OpenPGP 公鑰憑證（.asc 或 .gpg），即可加密檔案或驗證簽署。",
+          "相手の OpenPGP 公開鍵（.asc / .gpg）を読み込むと、暗号化や署名検証が行えます。",
+          "상대방의 OpenPGP 공개 인증서(.asc 또는 .gpg)를 가져오면 파일 암호화 및 서명 검증이 가능합니다."))
+    } actions: {
       Button(
-        key.supportsEnclaveSSH
-          ? tr("Copy SSH Public Key", "复制 SSH 公钥", "複製 SSH 公鑰", "SSH 公開鍵をコピー", "SSH 공개 키 복사")
-          : tr("Copy Public Key", "复制公钥", "複製公開金鑰", "公開鍵をコピー", "공개 키 복사"),
-        systemImage: "doc.on.doc"
+        tr("Import Public Certificate…", "导入联系人公钥…", "匯入聯絡人公鑰…", "公開証明書を読み込む…", "공개 인증서 가져오기…"),
+        systemImage: "square.and.arrow.down"
       ) {
-        store.copyPublic(key)
-      }.buttonStyle(.borderedProminent).tint(.slateAccent).fixedSize()
+        store.importKind = .contact
+      }
+      .buttonStyle(.borderedProminent)
+      .tint(.slateAccent)
     }
-    Button(tr("Export Public Key…", "导出公钥…", "匯出公開金鑰…", "公開鍵を書き出す…", "공개 키 내보내기…")) {
-      store.exportKey(key)
-    }
-    .buttonStyle(.bordered)
-    .fixedSize()
-    if key.provider == .ssh || key.hardwareBound {
-      Button(PrivateExportView.title) { store.exporting = key }
-        .buttonStyle(.bordered).disabled(!key.canExportPlaintext).fixedSize()
-    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }

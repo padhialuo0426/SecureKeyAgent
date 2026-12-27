@@ -164,6 +164,33 @@ struct KeyListColumn: View {
         store.selected = nil
       }
     }
+    .confirmationDialog(
+      tr("Remove Contact Certificate?", "移除联系人公钥证书？", "移除聯絡人公鑰憑證？", "連絡先証明書を削除しますか？", "연락처 인증서를 제거하시겠습니까?"),
+      isPresented: Binding(
+        get: { store.pendingContactRemoval != nil },
+        set: { if !$0 { store.pendingContactRemoval = nil } }),
+      titleVisibility: .visible,
+      presenting: store.pendingContactRemoval
+    ) { contact in
+      Button(
+        tr("Remove Contact Certificate", "移除联系人公钥", "移除聯絡人公鑰", "連絡先証明書を削除", "연락처 인증서 제거"),
+        role: .destructive
+      ) {
+        store.pendingContactRemoval = nil
+        store.removeContact(contact)
+      }
+      Button(tr("Cancel", "取消", "取消", "キャンセル", "취소"), role: .cancel) {
+        store.pendingContactRemoval = nil
+      }
+    } message: { contact in
+      Text(
+        tr(
+          "Remove \"\(contact.name)\" from GPG Contacts? You can re-import their public certificate later.",
+          "将从 GPG 联系人公钥薄中移除「\(contact.name)」，之后随时可以重新导入对方公钥证书。",
+          "將從 GPG 聯絡人公鑰薄中移除「\(contact.name)」，之後隨時可以重新匯入對方公鑰憑證。",
+          "「\(contact.name)」を GPG 連絡先から削除します。公開証明書は後で再読み込みできます。",
+          "GPG 연락처에서 \"\(contact.name)\"을(를) 제거합니다. 나중에 공개 인증서를 다시 가져올 수 있습니다."))
+    }
   }
 }
 
@@ -189,6 +216,12 @@ private struct NoSelectionView: View {
   private var summary: String {
     let visible = store.visible
     let count = visible.count
+    if store.showingContacts {
+      return tr(
+        count == 1 ? "1 public certificate in this view" : "\(count) public certificates in this view",
+        "当前视图共 \(count) 份联系人证书", "目前檢視共 \(count) 份聯絡人憑證",
+        "現在の表示：\(count) 件の公開証明書", "현재 보기 공개 인증서 \(count)개")
+    }
     let unattended = visible.filter { $0.level == "auto" }.count
     let countText = tr(
       count == 1 ? "1 key in this view" : "\(count) keys in this view",
@@ -203,18 +236,27 @@ private struct NoSelectionView: View {
   var body: some View {
     ContentUnavailableView {
       Label(
-        tr("No Key Selected", "未选择密钥", "未選擇金鑰", "鍵が選択されていません", "선택된 키 없음"),
-        systemImage: "key.viewfinder"
+        store.showingContacts
+          ? tr("No Contact Selected", "未选择联系人公钥", "未選擇聯絡人公鑰", "連絡先が選択されていません", "선택된 연락처 없음")
+          : tr("No Key Selected", "未选择密钥", "未選擇金鑰", "鍵が選択されていません", "선택된 키 없음"),
+        systemImage: store.showingContacts ? "person.crop.circle" : "key.viewfinder"
       )
     } description: {
       VStack(spacing: 6) {
         Text(
-          tr(
-            "Select a key from the list to view its fingerprint, access policy and actions.",
-            "从左侧列表选择一把密钥，即可查看指纹、访问策略和导出操作。",
-            "從左側清單選擇一把金鑰，即可檢視指紋、存取政策與匯出操作。",
-            "左のリストから鍵を選択すると、指紋、アクセス設定、操作を確認できます。",
-            "왼쪽 목록에서 키를 선택하면 지문, 접근 정책 및 내보내기 옵션을 확인할 수 있습니다."))
+          store.showingContacts
+            ? tr(
+              "Select a contact certificate from the list to view its fingerprint, encrypt files, or verify signatures.",
+              "从左侧列表选择一份联系人公钥证书，即可查看指纹、加密文件或验证签名。",
+              "從左側清單選擇一份聯絡人公鑰憑證，即可檢視指紋、加密檔案或驗證簽章。",
+              "左のリストから連絡先証明書を選択すると、指紋の確認、ファイルの暗号化、署名検証が行えます。",
+              "왼쪽 목록에서 연락처 인증서를 선택하면 지문 확인, 파일 암호화 및 서명 검증을 수행할 수 있습니다.")
+            : tr(
+              "Select a key from the list to view its fingerprint, access policy and actions.",
+              "从左侧列表选择一把密钥，即可查看指纹、访问策略和导出操作。",
+              "從左側清單選擇一把金鑰，即可檢視指紋、存取政策與匯出操作。",
+              "左のリストから鍵を選択すると、指紋、アクセス設定、操作を確認できます。",
+              "왼쪽 목록에서 키를 선택하면 지문, 접근 정책 및 내보내기 옵션을 확인할 수 있습니다."))
         Text(summary)
           .font(.callout)
           .foregroundStyle(.tertiary)
@@ -291,8 +333,15 @@ private struct KeyRow: View {
   let contrast: ColorSchemeContrast
 
   private var expiryStatus: ExpiryStatus {
-    guard key.provider == .gpg, !key.isRevoked else { return .never }
-    return ExpiryStatus.status(key.expires, now: .now)
+    guard !key.isRevoked, !key.isPublicContact else { return .never }
+    let leadDays = ExpiryMonitor.leadDays()
+    if key.provider == .gpg {
+      return ExpiryStatus.status(key.expires, now: .now, leadDays: leadDays)
+    }
+    if let certExp = key.sshCertificate?.validBefore, certExp > 0 {
+      return ExpiryStatus.status(certExp, now: .now, leadDays: leadDays)
+    }
+    return .never
   }
 
   private var subtitle: String {
@@ -300,6 +349,12 @@ private struct KeyRow: View {
       let roles = key.roles.map(roleName).joined(separator: " · ")
       let base = (key.parent == nil ? "" : "↳ ") + key.algorithm
       return roles.isEmpty ? base : base + " · " + roles
+    }
+    if let cert = key.sshCertificate {
+      let suffix = cert.isExpired()
+        ? tr("Cert expired", "证书已过期", "憑證已過期", "証明書期限切れ", "인증서 만료")
+        : tr("Cert", "含证书", "含憑證", "証明書あり", "인증서")
+      return key.algorithm + " · " + suffix
     }
     return key.algorithm
   }
@@ -331,11 +386,21 @@ private struct KeyRow: View {
             .help(expiryStatus.title)
             .accessibilityLabel(expiryStatus.title)
         }
-        Image(systemName: indicator.symbolName)
-          .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(indicator.color(scheme: scheme, contrast: contrast))
-          .help(indicator.helpText)
-          .accessibilityLabel(indicator.helpText)
+        if key.isPublicContact {
+          let contactLabel = tr(
+            "Public GPG Contact", "GPG 联系人公钥", "GPG 聯絡人公鑰", "GPG 公開連絡先", "GPG 공개 연락처")
+          Image(systemName: "person.crop.circle")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.blue)
+            .help(contactLabel)
+            .accessibilityLabel(contactLabel)
+        } else {
+          Image(systemName: indicator.symbolName)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(indicator.color(scheme: scheme, contrast: contrast))
+            .help(indicator.helpText)
+            .accessibilityLabel(indicator.helpText)
+        }
       }
       .fixedSize()
     }

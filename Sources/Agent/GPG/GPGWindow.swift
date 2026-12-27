@@ -190,9 +190,6 @@ struct GPGScope: Hashable {
 enum GPGSettings {
   static let file = vault.appendingPathComponent("gpg-timeout.json")
   static func current() -> SigningWindow? { try? PolicyStore.timing(ssh: false) }
-  static func set(_ value: String?) throws {
-    try PolicyStore.duration(value, ssh: false, gpg: true)
-  }
   static func revoke() throws { try PolicyStore.revoke(ssh: false) }
 
 }

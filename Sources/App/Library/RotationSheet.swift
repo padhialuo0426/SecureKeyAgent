@@ -87,6 +87,19 @@ struct RotationSheet: View {
           Button(tr("Export new public key…", "导出新公钥…", "匯出新公鑰…", "新しい公開鍵を書き出す…", "새 공개 키 내보내기…")) {
             store.exportKey(next)
           }
+          if let hosts = old.hosts, !hosts.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+              Text(tr("Recorded deployment targets for the old key:", "旧密钥已登记的部署主机 / 平台清单：", "舊金鑰已登記的部署主機 / 平台：", "旧鍵の登録済み配備先：", "기존 키에 등록된 배포 대상:"))
+                .font(.callout.bold())
+              FlowLayout(spacing: 6, rowSpacing: 6) {
+                ForEach(hosts, id: \.self) { host in
+                  StatusPill(text: host, systemImage: "server.rack", tint: .slateAccent)
+                }
+              }
+            }
+            .padding(10)
+            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+          }
           Text(
             tr(
               "Install the public key wherever needed and test a new connection or operation. Keep the original until all uses are verified.",

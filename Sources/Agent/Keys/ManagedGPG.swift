@@ -118,7 +118,7 @@ enum ManagedGPG {
       "--with-colons", "--with-keygrip", "--list-options", "show-unusable-subkeys", "--list-keys",
     ])
     let metadata = GPGKey.keys(data)
-    return parse(data, rules: rules).map { value in
+    var entries = parse(data, rules: rules).map { value -> KeyInfo in
       var entry = value
       if entry.parent == nil {
         entry.revocationCertificate = fm.fileExists(
@@ -133,6 +133,16 @@ enum ManagedGPG {
       }
       return entry
     }
+    // A GPG certificate family with zero private keys across primary and all subkeys is a public contact.
+    let familiesWithPrivate = Set(
+      entries.filter { $0.hasPrivateMaterial == true }.map { $0.parent ?? $0.fingerprint })
+    for i in entries.indices {
+      let root = entries[i].parent ?? entries[i].fingerprint
+      if !familiesWithPrivate.contains(root) {
+        entries[i].isContact = true
+      }
+    }
+    return entries
   }
   static func generate(
     _ value: String, algorithm: String, bits: Int, role: String, expiry: String, sub: Bool

@@ -24,8 +24,9 @@ enum SSHFrame {
     else { return Data([5]) }
     let tail = request.dropFirst(5 + size)
     let flags = length(tail.suffix(4))
+    let isRSA = key.algorithm == "ssh-rsa" || key.algorithm == "ssh-rsa-cert-v01@openssh.com"
     guard length(tail) == tail.count - 8,
-      key.algorithm == "ssh-rsa" ? (flags == 2 || flags == 4) : flags == 0
+      isRSA ? (flags == 2 || flags == 4) : flags == 0
     else { return Data([5]) }
     return try sign(key, request)
   }

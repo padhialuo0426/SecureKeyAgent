@@ -5,46 +5,66 @@ import SwiftUI
 enum ExpiryStatus: Equatable {
   case never, current, soon, expired
 
-  static func status(_ seconds: Int?, now: Date, calendar: Calendar = .autoupdatingCurrent) -> Self
-  {
+  static func status(
+    _ seconds: Int?, now: Date, leadDays: Int = 30, calendar: Calendar = .autoupdatingCurrent
+  ) -> Self {
     guard let seconds, seconds > 0 else { return .never }
     let date = Date(timeIntervalSince1970: Double(seconds))
     if date <= now { return .expired }
     let days = calendar.dateComponents(
       [.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)
     ).day
-    return (days ?? Int.max) <= 30 ? .soon : .current
+    return (days ?? Int.max) <= max(1, leadDays) ? .soon : .current
   }
   var warning: Bool { self == .expired || self == .soon }
-  var title: String {
+  func title(leadDays: Int) -> String {
     switch self {
     case .never: tr("No expiry", "永不过期", "永不過期", "無期限", "만료 없음")
     case .expired: tr("Expired", "已过期", "已過期", "期限切れ", "만료됨")
-    case .soon: tr("Expires within 30 days", "30 天内到期", "30 天內到期", "30日以内に期限切れ", "30일 이내 만료")
+    case .soon:
+      tr(
+        "Expires within \(leadDays) days", "\(leadDays) 天内到期", "\(leadDays) 天內到期",
+        "\(leadDays)日以内に期限切れ", "\(leadDays)일 이내 만료")
     case .current: tr("Expires", "到期时间", "到期時間", "有効期限", "만료일")
     }
   }
+  var title: String { title(leadDays: ExpiryMonitor.leadDays()) }
 }
 
 struct ExpiryLabel: View {
   static var revoked: String { tr("Revoked", "已吊销", "已撤銷", "失効済み", "폐기됨") }
   let key: KeyInfo
   let now: Date
+  var leadDays: Int = ExpiryMonitor.leadDays()
+
+  private var expirySeconds: Int? {
+    if key.provider == .gpg { return key.expires }
+    if let validBefore = key.sshCertificate?.validBefore, validBefore > 0 { return validBefore }
+    return nil
+  }
+
+  private var kindLabel: String {
+    if key.provider == .gpg {
+      return key.parent == nil
+        ? tr("Primary", "主密钥", "主金鑰", "主鍵", "기본 키")
+        : tr("Subkey", "子密钥", "子金鑰", "副鍵", "하위 키")
+    }
+    return tr("SSH Certificate", "SSH 证书", "SSH 憑證", "SSH 証明書", "SSH 인증서")
+  }
+
   var body: some View {
-    let status = ExpiryStatus.status(key.expires, now: now)
-    let kind =
-      key.parent == nil
-      ? tr("Primary", "主密钥", "主金鑰", "主鍵", "기본 키") : tr("Subkey", "子密钥", "子金鑰", "副鍵", "하위 키")
-    let date = key.expires.flatMap {
+    let seconds = expirySeconds
+    let status = ExpiryStatus.status(seconds, now: now, leadDays: leadDays)
+    let date = seconds.flatMap {
       $0 > 0
         ? Date(timeIntervalSince1970: Double($0)).formatted(date: .abbreviated, time: .shortened)
         : nil
     }
     if key.isRevoked {
-      Label(kind + " · " + Self.revoked, systemImage: "xmark.seal.fill").foregroundStyle(
+      Label(kindLabel + " · " + Self.revoked, systemImage: "xmark.seal.fill").foregroundStyle(
         Color.removalText)
     } else {
-      Text([kind, status.title, date].compactMap { $0 }.joined(separator: " · "))
+      Text([kindLabel, status.title(leadDays: leadDays), date].compactMap { $0 }.joined(separator: " · "))
         .foregroundStyle(
           status == .expired ? Color.removalText : status == .soon ? Color.orange : Color.secondary)
     }
@@ -57,7 +77,7 @@ enum OverviewTab: String, CaseIterable, Identifiable {
   var title: String {
     switch self {
     case .access: tr("Active access", "授权概览", "授權概覽", "認証の概要", "승인 현황")
-    case .expiry: tr("OpenPGP expiry", "OpenPGP 到期提醒", "OpenPGP 到期提醒", "OpenPGP 有効期限", "OpenPGP 만료")
+    case .expiry: tr("Key & Cert Expiry", "密钥与证书到期", "金鑰與憑證到期", "鍵・証明書の有効期限", "키·인증서 만료")
     }
   }
 }
@@ -66,59 +86,37 @@ struct LibraryStatusOverlay: View {
   let store: Library
 
   var body: some View {
-    TimelineView(.periodic(from: .now, by: 60)) { timeline in
-      let expiryCount = store.keys.filter {
-        $0.provider == .gpg && !$0.isRevoked
-          && ExpiryStatus.status($0.expires, now: timeline.date).warning
-      }.count
-      let hasContent = expiryCount > 0 || store.busy || !store.notice.isEmpty
-      if hasContent {
-        GlassEffectContainer(spacing: 8) {
-          HStack(alignment: .center, spacing: 8) {
-            if expiryCount > 0 {
-              Button {
-                store.overview = .expiry
-              } label: {
-                Label(
-                  OverviewTab.expiry.title + " · " + String(expiryCount),
-                  systemImage: "calendar.badge.exclamationmark"
-                )
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-              }
-              .buttonStyle(.plain)
-              .glassEffect(.regular.interactive(), in: .capsule)
+    let hasContent = store.busy || !store.notice.isEmpty
+    if hasContent {
+      GlassEffectContainer(spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
+          if store.busy {
+            HStack(spacing: 6) {
+              ProgressView().controlSize(.small)
+              Text(
+                store.busyMessage.isEmpty
+                  ? tr("Working…", "正在处理…", "處理中…", "処理中…", "처리 중…") : store.busyMessage
+              )
             }
-            if store.busy {
-              HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text(
-                  store.busyMessage.isEmpty
-                    ? tr("Working…", "正在处理…", "處理中…", "処理中…", "처리 중…") : store.busyMessage
-                )
-              }
-              .font(.callout)
-              .foregroundStyle(.secondary)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .glassEffect(.regular, in: .capsule)
+          } else if !store.notice.isEmpty {
+            Label(store.notice, systemImage: "checkmark.circle.fill")
+              .font(.callout.weight(.medium))
+              .foregroundStyle(.green)
               .padding(.horizontal, 12)
               .padding(.vertical, 6)
               .glassEffect(.regular, in: .capsule)
-            } else if !store.notice.isEmpty {
-              Label(store.notice, systemImage: "checkmark.circle.fill")
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.green)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .glassEffect(.regular, in: .capsule)
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
-            }
+              .transition(.opacity.combined(with: .scale(scale: 0.96)))
           }
         }
-        .padding(.trailing, 18)
-        .padding(.bottom, 16)
-        .animation(.easeInOut(duration: 0.18), value: store.notice)
       }
+      .padding(.trailing, 18)
+      .padding(.bottom, 16)
+      .animation(.easeInOut(duration: 0.18), value: store.notice)
     }
   }
 }
@@ -128,6 +126,7 @@ struct LibraryOverview: View {
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openSettings) private var openSettings
+  @AppStorage(ExpiryMonitor.leadDaysKey) private var leadDays = 30
   let store: Library
   let settingsNav: SettingsNavigation
   @ViewState var tab: OverviewTab
@@ -145,23 +144,37 @@ struct LibraryOverview: View {
 
   static func active(_ keys: [KeyInfo], at now: Date) -> [KeyInfo] {
     keys.filter { key in
-      key.level == "auto" || key.sessions?.contains(where: { $0.expires > now }) == true
+      !key.isPublicContact
+        && (key.level == "auto" || key.sessions?.contains(where: { $0.expires > now }) == true)
     }
+  }
+
+  private func expirySeconds(for key: KeyInfo) -> Int? {
+    if key.provider == .gpg {
+      return key.expires.flatMap { $0 > 0 ? $0 : nil }
+    }
+    if let validBefore = key.sshCertificate?.validBefore, validBefore > 0 {
+      return validBefore
+    }
+    return nil
   }
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: tab == .access ? 15 : 60)) { clock in
       let now = clock.date
-      let activeKeys = Self.active(store.keys, at: now)
-      let gpgKeys = store.keys.filter { $0.provider == .gpg }.sorted { a, b in
-        (a.expires.flatMap { $0 > 0 ? $0 : nil } ?? .max)
-          < (b.expires.flatMap { $0 > 0 ? $0 : nil } ?? .max)
-      }
-      let l0Count = store.keys.filter { $0.level == "auto" }.count
-      let sessionCount = store.keys.reduce(0) { sum, key in
+      let effectiveLeadDays = max(1, leadDays)
+      let ownKeys = store.ownKeys
+      let activeKeys = Self.active(ownKeys, at: now)
+      let trackedExpiryKeys = ownKeys
+        .filter { $0.provider == .gpg || $0.sshCertificate != nil }
+        .sorted { a, b in
+          (expirySeconds(for: a) ?? .max) < (expirySeconds(for: b) ?? .max)
+        }
+      let l0Count = ownKeys.filter { $0.level == "auto" }.count
+      let sessionCount = ownKeys.reduce(0) { sum, key in
         sum + (key.sessions?.filter { $0.expires > now }.count ?? 0)
       }
-      let hasTemporary = sessionCount > 0 || store.keys.contains { $0.temporaryGrant == true }
+      let hasTemporary = sessionCount > 0 || ownKeys.contains { $0.temporaryGrant == true }
       let warnings = store.inventory?.warnings ?? []
 
       VStack(alignment: .leading, spacing: 14) {
@@ -180,11 +193,11 @@ struct LibraryOverview: View {
                   "現在有効な無人利用（L0）鍵と一時承認（L1）セッションの一覧。",
                   "현재 무인 사용(L0) 키 및 활성 임시 승인(L1) 세션 현황.")
                 : tr(
-                  "Expiration timeline across all OpenPGP primary keys and subkeys.",
-                  "所有 OpenPGP 主密钥与子密钥的有效期和吊销状态。",
-                  "所有 OpenPGP 主金鑰與子金鑰的有效期限與撤銷狀態。",
-                  "すべての OpenPGP 主鍵・副鍵の有効期限と失効状態。",
-                  "모든 OpenPGP 기본 키 및 하위 키의 만료 일정과 폐기 상태.")
+                  "Expiration timeline across OpenPGP keys and attached SSH certificates.",
+                  "所有 OpenPGP 密钥及已关联 SSH 证书的有效期和吊销状态。",
+                  "所有 OpenPGP 金鑰及已關聯 SSH 憑證的有效期限與撤銷狀態。",
+                  "OpenPGP 鍵と関連付けられた SSH 証明書の有効期限および失効状態。",
+                  "OpenPGP 키와 연결된 SSH 인증서의 만료 일정 및 폐기 상태.")
             )
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -196,9 +209,11 @@ struct LibraryOverview: View {
 
         summaryStrip(
           now: now,
+          leadDays: effectiveLeadDays,
+          totalOwnCount: ownKeys.count,
           l0Count: l0Count,
           sessionCount: sessionCount,
-          gpgKeys: gpgKeys
+          trackedKeys: trackedExpiryKeys
         )
 
         Group {
@@ -231,25 +246,27 @@ struct LibraryOverview: View {
               .padding(24)
             } else {
               List(activeKeys) { key in
-                keyRow(key, now: now)
+                keyRow(key, now: now, leadDays: effectiveLeadDays)
               }
               .listStyle(.inset)
             }
           } else {
-            if gpgKeys.isEmpty {
+            if trackedExpiryKeys.isEmpty {
               ContentUnavailableView(
-                tr("No OpenPGP keys", "暂无 OpenPGP 密钥", "暫無 OpenPGP 金鑰", "OpenPGP 鍵がありません", "OpenPGP 키 없음"),
-                systemImage: "envelope.badge.shield.half.filled",
+                tr(
+                  "No Tracked Expirations", "暂无到期监控项目", "暫無到期監控項目",
+                  "期限監視対象の鍵・証明書がありません", "만료 추적 항목 없음"),
+                systemImage: "calendar.badge.clock",
                 description: Text(
                   tr(
-                    "Create or import an OpenPGP key to track certificate and subkey expiration dates here.",
-                    "新建或导入 OpenPGP 密钥后，可在此统一查看主密钥和子密钥的到期时间。",
-                    "建立或匯入 OpenPGP 金鑰後，可在此統一檢視主金鑰與子金鑰的到期時間。",
-                    "OpenPGP 鍵を作成または読み込むと、ここで有効期限を一覧できます。",
-                    "OpenPGP 키를 생성하거나 가져오면 여기서 만료일을 확인할 수 있습니다.")))
+                    "Create or import an OpenPGP key, or attach an SSH certificate to track expiration dates here.",
+                    "新建或导入 OpenPGP 密钥，或为 SSH 密钥关联证书后，可在此统一查看过期时间。",
+                    "建立或匯入 OpenPGP 金鑰，或為 SSH 金鑰關聯憑證後，可在此統一檢視到期時間。",
+                    "OpenPGP 鍵の作成・読み込み、または SSH 証明書の関連付けを行うと、ここで有効期限を一覧できます。",
+                    "OpenPGP 키를 생성·가져오거나 SSH 인증서를 연결하면 여기서 만료일을 확인할 수 있습니다.")))
             } else {
-              List(gpgKeys) { key in
-                keyRow(key, now: now)
+              List(trackedExpiryKeys) { key in
+                keyRow(key, now: now, leadDays: effectiveLeadDays)
               }
               .listStyle(.inset)
             }
@@ -323,9 +340,11 @@ struct LibraryOverview: View {
 
   @ViewBuilder private func summaryStrip(
     now: Date,
+    leadDays: Int,
+    totalOwnCount: Int,
     l0Count: Int,
     sessionCount: Int,
-    gpgKeys: [KeyInfo]
+    trackedKeys: [KeyInfo]
   ) -> some View {
     if tab == .access {
       let defaultPolicy = store.inventory.map { policyName($0.defaultLevel) } ?? "—"
@@ -340,7 +359,7 @@ struct LibraryOverview: View {
         OverviewMetricCard(
           title: tr("L0 Unattended", "L0 无人值守", "L0 無人值守", "L0 無人利用", "L0 무인 사용"),
           value: "\(l0Count)",
-          subtitle: tr("Total keys: \(store.keys.count)", "总密钥数：\(store.keys.count)", "總金鑰數：\(store.keys.count)", "全鍵数: \(store.keys.count)", "전체 키: \(store.keys.count)"),
+          subtitle: tr("Total keys: \(totalOwnCount)", "总密钥数：\(totalOwnCount)", "總金鑰數：\(totalOwnCount)", "全鍵数: \(totalOwnCount)", "전체 키: \(totalOwnCount)"),
           accent: l0Count > 0 ? Color.unattended(scheme: scheme, contrast: contrast) : .green
         )
         OverviewMetricCard(
@@ -353,22 +372,24 @@ struct LibraryOverview: View {
         )
       }
     } else {
-      let warningCount = gpgKeys.filter {
-        !$0.isRevoked && ExpiryStatus.status($0.expires, now: now).warning
+      let warningCount = trackedKeys.filter {
+        !$0.isRevoked && ExpiryStatus.status(expirySeconds(for: $0), now: now, leadDays: leadDays).warning
       }.count
-      let revokedCount = gpgKeys.filter(\.isRevoked).count
-      let healthyCount = max(0, gpgKeys.count - warningCount - revokedCount)
+      let revokedCount = trackedKeys.filter(\.isRevoked).count
+      let healthyCount = max(0, trackedKeys.count - warningCount - revokedCount)
       HStack(spacing: 10) {
         OverviewMetricCard(
           title: tr("Valid", "正常有效", "正常有效", "有効", "유효"),
           value: "\(healthyCount)",
-          subtitle: tr("OpenPGP entries", "OpenPGP 条目", "OpenPGP 項目", "OpenPGP エントリ", "OpenPGP 항목"),
+          subtitle: tr("Keys & certificates", "密钥与证书", "金鑰與憑證", "鍵と証明書", "키 및 인증서"),
           accent: .green
         )
         OverviewMetricCard(
           title: tr("Expiring / Expired", "临期 / 已过期", "即將到期 / 已過期", "期限間近・切れ", "만료 임박 / 만료"),
           value: "\(warningCount)",
-          subtitle: tr("Within 30 days", "30 天内到期或已过期", "30 天內到期或已過期", "30 日以内または期限切れ", "30일 이내 또는 만료"),
+          subtitle: tr(
+            "Within \(leadDays) days", "\(leadDays) 天内到期或已过期", "\(leadDays) 天內到期或已過期",
+            "\(leadDays) 日以内または期限切れ", "\(leadDays)일 이내 또는 만료"),
           accent: warningCount > 0 ? .orange : .secondary
         )
         OverviewMetricCard(
@@ -381,16 +402,14 @@ struct LibraryOverview: View {
     }
   }
 
-  @ViewBuilder private func keyRow(_ key: KeyInfo, now: Date) -> some View {
+  @ViewBuilder private func keyRow(_ key: KeyInfo, now: Date, leadDays: Int) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack {
         Emblem(provider: key.provider, size: 24)
         Text(key.name).font(.headline).lineLimit(1)
         Spacer()
         Button(tr("Details", "详情", "詳細資訊", "詳細", "상세 정보"), systemImage: "arrow.up.right") {
-          store.search = ""
-          store.filter = key.provider
-          store.selected = key.id
+          store.focusOwnKey(provider: key.provider, id: key.id)
           dismiss()
         }
         .controlSize(.small)
@@ -400,7 +419,7 @@ struct LibraryOverview: View {
           + " · " + key.fingerprint.suffix(16)
       ).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
       if tab == .expiry {
-        ExpiryLabel(key: key, now: now)
+        ExpiryLabel(key: key, now: now, leadDays: leadDays)
       } else {
         access(key, now: now)
       }

@@ -84,6 +84,17 @@ enum KeyManagerCLI {
             policyName: name))
       } catch { warnings.append("Enclave: " + name) }
     }
+    let allMetadata = KeyMetadataStore.loadAll()
+    for i in keys.indices {
+      if let meta = allMetadata[keys[i].fingerprint], !meta.isEmpty {
+        if !meta.note.isEmpty { keys[i].note = meta.note }
+        if !meta.hosts.isEmpty { keys[i].hosts = meta.hosts }
+      }
+      if keys[i].provider == .ssh {
+        keys[i].sshCertificate = SSHCertificateStore.info(
+          for: keys[i].name, expectedFingerprint: keys[i].fingerprint)
+      }
+    }
     if live {
       func query(_ gpg: Bool, _ action: String) -> Set<String> {
         guard fm.fileExists(atPath: TemporaryGrants.path(gpg)),

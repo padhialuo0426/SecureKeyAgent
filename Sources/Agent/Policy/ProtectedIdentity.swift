@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import CryptoKit
 import Foundation
+import LocalAuthentication
 
 /// The stored grant is bound to the exact protected record and operation selector.
 /// Management, export and pair checks always use the original owner authorization.
@@ -27,9 +28,11 @@ struct ProtectedIdentity {
       domain: Data(("SecureKeyAgent/named/v1/" + id.name).utf8))
   }
 
-  func authorizeUse(label: String, temporary: SigningAuthorization? = nil) throws -> SymmetricKey {
+  func authorizeUse(
+    label: String, temporary: SigningAuthorization? = nil, context: LAContext? = nil
+  ) throws -> SymmetricKey {
     try owner.unlockFile(
       reason: Automation.prompt(label, persistent: temporary == nil), binding: domain,
-      approval: temporary)
+      approval: temporary, context: context)
   }
 }

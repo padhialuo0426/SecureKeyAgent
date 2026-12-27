@@ -41,10 +41,29 @@ enum ActivityLog {
       case "sign": return .deviceSign
       default: return nil
       }
-    case "ssh", "gpg":
+    case "meta": return args.count > 2 ? .metadata : nil
+    case "ssh":
       switch sub {
       case "import": return .importKey
+      case "new": return .create
+      case "rm": return .delete
+      case "export": return .privateExport
+      case "sign": return .sshFileSign
+      case "verify": return .verify
+      case "cert": return args.count > 3 && args[3] != "show" ? .sshCert : nil
+      case "fido-import": return .fidoImport
+      default: return nil
+      }
+    case "gpg":
+      switch sub {
+      case "import": return .importKey
+      case "import-contact": return .contactImport
+      case "remove-contact": return .delete
       case "new", "subkey": return .create
+      case "sign-file": return .gpgSign
+      case "verify-file": return .verify
+      case "encrypt-file": return .gpgEncrypt
+      case "decrypt-file": return .gpgDecrypt
       default: return nil
       }
     default: return nil

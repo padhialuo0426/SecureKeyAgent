@@ -266,7 +266,10 @@ enum PolicyStore {
     #endif
   }
 
-  static func save(_ policy: AccessPolicy, reason: String = "update access policy") throws {
+  static func save(
+    _ policy: AccessPolicy, reason: String = "update access policy",
+    authContext: LAContext? = nil
+  ) throws {
     try policy.validate()
     let payload = try JSONEncoder().encode(policy)
     let signer = try loadOrCreateSigner()
@@ -277,9 +280,15 @@ enum PolicyStore {
         seedRepresentation: signer.handle, publicKey: pubKey
       ).signature(for: payload, context: signingContext)
     #else
-      signature = try authorize(reason) { ctx in
-        try SigningKey(dataRepresentation: signer.handle, authenticationContext: ctx).signature(
-          for: payload, context: signingContext)
+      if let authContext {
+        signature = try SigningKey(
+          dataRepresentation: signer.handle, authenticationContext: authContext
+        ).signature(for: payload, context: signingContext)
+      } else {
+        signature = try authorize(reason) { ctx in
+          try SigningKey(dataRepresentation: signer.handle, authenticationContext: ctx).signature(
+            for: payload, context: signingContext)
+        }
       }
     #endif
     let signed = SignedPolicy(
@@ -312,7 +321,8 @@ enum PolicyStore {
   }
 
   static func change(
-    _ label: String, verifiedByKey: Bool = false, _ edit: (inout AccessPolicy) throws -> Void
+    _ label: String, verifiedByKey: Bool = false, authContext: LAContext? = nil,
+    _ edit: (inout AccessPolicy) throws -> Void
   ) throws {
     try secureDirectory(vault)
     try lock("access-policy") {
@@ -336,7 +346,7 @@ enum PolicyStore {
           + label
         : t("update access policy: ", "更新访问策略：", "更新存取策略：", "アクセスポリシーを更新：", "접근 정책 업데이트: ")
           + label
-      try save(next, reason: reason)
+      try save(next, reason: reason, authContext: authContext)
     }
   }
   static func check(_ original: AccessPolicy) throws {

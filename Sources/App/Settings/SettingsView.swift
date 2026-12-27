@@ -12,7 +12,7 @@ struct SettingsView: View {
 
   var body: some View {
     TabView(selection: $navigation.selectedTab) {
-      GeneralSettingsTab()
+      GeneralSettingsTab(store: store)
         .tabItem { Label(SettingsTab.general.title, systemImage: SettingsTab.general.icon) }
         .tag(SettingsTab.general)
 
@@ -41,8 +41,11 @@ struct SettingsView: View {
 }
 
 private struct GeneralSettingsTab: View {
+  let store: Library
   @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
   @AppStorage(ManagerLanguage.preferenceKey) private var appLanguage = AppLanguageOption.system.rawValue
+  @AppStorage(ExpiryMonitor.enabledKey) private var expiryNotifications = false
+  @AppStorage(ExpiryMonitor.leadDaysKey) private var expiryLeadDays = 30
 
   var body: some View {
     Form {
@@ -58,6 +61,40 @@ private struct GeneralSettingsTab: View {
             "在 macOS 頂部選單列快速檢視服務狀態、複製公鑰或撤銷暫時授權。",
             "macOS メニューバーからサービス状態の確認、公開鍵のコピー、一時承認の終了を行えます。",
             "macOS 메뉴 막대에서 서비스 상태 확인, 공개 키 복사 및 임시 승인 취소를 빠르게 수행합니다.")
+        )
+        .font(.callout)
+        .foregroundStyle(.secondary)
+      }
+
+      Section {
+        Toggle(
+          tr("Expiry Reminders (Notifications)", "密钥与证书到期系统通知", "金鑰與憑證到期通知", "有効期限の通知", "만료 알림"),
+          isOn: $expiryNotifications
+        )
+        .onChange(of: expiryNotifications) {
+          if expiryNotifications {
+            store.expiryMonitor.requestAuthorizationIfNeeded()
+          }
+          store.expiryMonitor.update(from: store.keys)
+        }
+        Picker(
+          tr("Remind Before Expiry", "提前提醒天数", "提前提醒天數", "事前通知日数", "사전 알림 기간"),
+          selection: $expiryLeadDays
+        ) {
+          ForEach(ExpiryMonitor.leadDayChoices, id: \.self) { days in
+            Text(tr("\(days) days", "\(days) 天", "\(days) 天", "\(days) 日前", "\(days)일 전")).tag(days)
+          }
+        }
+        .onChange(of: expiryLeadDays) {
+          store.expiryMonitor.update(from: store.keys)
+        }
+        Text(
+          tr(
+            "Alerts you before OpenPGP keys or attached SSH certificates expire.",
+            "在 OpenPGP 密钥或关联的 SSH 证书临近过期时发出提醒。",
+            "在 OpenPGP 金鑰或關聯 SSH 憑證即將過期時提醒。",
+            "OpenPGP 鍵や SSH 証明書の期限切れ前に通知します。",
+            "OpenPGP 키 또는 연결된 SSH 인증서 만료 전에 알림을 보냅니다.")
         )
         .font(.callout)
         .foregroundStyle(.secondary)
@@ -85,7 +122,7 @@ private struct GeneralSettingsTab: View {
       }
     }
     .formStyle(.grouped)
-    .frame(height: 260)
+    .frame(height: 420)
   }
 }
 

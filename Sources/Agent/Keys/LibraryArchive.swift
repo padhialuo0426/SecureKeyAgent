@@ -21,13 +21,12 @@ enum LibraryArchive {
   }
 
   static func accepted(_ path: String) -> Bool {
-    if [
-      "git-allowed-signers", "gpg/pubring.kbx", "gpg/trustdb.gpg", "gpg/tofu.db",
-    ].contains(path) {
+    if ["metadata.json", "gpg/pubring.kbx", "gpg/trustdb.gpg", "gpg/tofu.db"].contains(path) {
       return true
     }
     return path.wholeMatch(of: /gpg\/openpgp-revocs\.d\/[A-Fa-f0-9]{40,64}\.rev/) != nil
       || path.wholeMatch(of: /ssh-public\/[a-z0-9_][a-z0-9_-]{0,47}\.pub/) != nil
+      || path.wholeMatch(of: /ssh-certs\/[a-z0-9_][a-z0-9_-]{0,47}-cert\.pub/) != nil
       || path.wholeMatch(of: /enclave\/[a-z0-9_][a-z0-9_-]{0,47}\.json/) != nil
       || path.wholeMatch(
         of: /named-ssh\/[a-z0-9_][a-z0-9_-]{0,47}\/(identity|identity\.pub|envelope)/) != nil
@@ -73,11 +72,19 @@ enum LibraryArchive {
       })
     func included(_ path: String) -> Bool {
       guard portable else { return true }
-      if path == "named-ssh" || path == "ssh-public" { return true }
+      if path == "metadata.json" || path == "named-ssh" || path == "ssh-public" || path == "ssh-certs" {
+        return true
+      }
       if path.hasPrefix("named-ssh/") {
         return named.contains(String(path.split(separator: "/")[1]))
       }
       if path.hasPrefix("ssh-public/") { return imported.contains(path) }
+      if path.hasPrefix("ssh-certs/") {
+        let certName = String(path.dropFirst("ssh-certs/".count))
+        guard certName.hasSuffix("-cert.pub") else { return false }
+        let keyName = String(certName.dropLast("-cert.pub".count))
+        return selected.contains { $0.provider == .ssh && $0.name == keyName }
+      }
       if path.hasPrefix("gpg/openpgp-revocs.d/") { return allowedRevocations.contains(path) }
       return hasGPG
         && (path == "gpg"
@@ -92,7 +99,7 @@ enum LibraryArchive {
         guard included(relative) else { continue }
         let url = directory.appendingPathComponent(leaf)
         if [
-          "named-ssh", "ssh-public", "enclave", "gpg", "gpg/openpgp-revocs.d",
+          "named-ssh", "ssh-public", "ssh-certs", "enclave", "gpg", "gpg/openpgp-revocs.d",
         ].contains(relative)
           || relative.wholeMatch(of: /named-ssh\/[a-z0-9_][a-z0-9_-]{0,47}/) != nil
         {
@@ -102,7 +109,7 @@ enum LibraryArchive {
           size += bytes.count
           try require(size < maxSize / 2, "Library too large")
           files[relative] = bytes
-        } else if ["gpg/openpgp-revocs.d/", "enclave/", "named-ssh/"]
+        } else if ["gpg/openpgp-revocs.d/", "enclave/", "named-ssh/", "ssh-certs/"]
           .contains(prefix)
           || relative.hasPrefix("gpg/tofu.db-")
         {

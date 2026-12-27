@@ -326,11 +326,6 @@ enum SSHImport {
 
   static func main(_ args: [String]) throws {
     switch args.first {
-    case "session-id" where args.count == 1:
-      guard let session = TerminalSession.identify(getpid()) else { exit(1) }
-      out(session.tag)
-    case "_mux" where args.count == 3:
-      exit(1)
     case "export" where args.count == 4 && args[2] == "--output":
       try SSHExport.export(name: args[1], path: args[3])
     case "import" where args.count == 3:
@@ -350,8 +345,37 @@ enum SSHImport {
       out(try create(name, kind: kind, bits: size))
     case "rm" where args.count == 3:
       try secureDirectory(vault)
-      try lock("ssh-mutate", wait: 2.0) { try SSHKeychain.remove(args[1], confirm: args[2]) }
+      try lock("ssh-mutate", wait: 2.0) {
+        try SSHKeychain.remove(args[1], confirm: args[2])
+        SSHCertificateStore.remove(name: args[1])
+      }
+      try? KeyMetadataStore.remove(fingerprint: args[2])
       VaultNotifier.post()
+    case "cert":
+      try SSHCertificateStore.main(Array(args.dropFirst()))
+    case "sign":
+      try dispatchSSHSign(Array(args.dropFirst()))
+    case "verify":
+      try dispatchSSHVerify(Array(args.dropFirst()))
+    case "fido-import":
+      let prefix: String
+      if args.count == 3 && args[1] == "--prefix" {
+        prefix = args[2]
+      } else if args.count == 1 {
+        prefix = "fido"
+      } else {
+        throw UsageError("Usage: skamgr ssh fido-import [--prefix <name>]", topic: "ssh")
+      }
+      let imported = try FidoDiscovery.discoverAndImport(prefix: prefix)
+      if isatty(STDOUT_FILENO) == 0 {
+        try KeyManagerCLI.printJSON(imported)
+      } else if imported.isEmpty {
+        out("All resident FIDO2 keys on this device are already imported.")
+      } else {
+        for item in imported {
+          out("Imported FIDO2 \(item.name) (\(item.fingerprint))")
+        }
+      }
     case "migrate" where args.count == 1 || (args.count == 2 && args[1] == "--all"):
       _ = try KeyMigration.migrateNamedSSH(nil)
     case "migrate" where args.count == 2:
@@ -364,5 +388,57 @@ enum SSHImport {
     default:
       throw UsageError("Unknown ssh subcommand '\(args.first ?? "")'", topic: "ssh")
     }
+  }
+
+  private static func dispatchSSHSign(_ args: [String]) throws {
+    var positional: [String] = []
+    var output: String?
+    var namespace = "file"
+    var i = 0
+    while i < args.count {
+      switch args[i] {
+      case "-o", "--output":
+        guard i + 1 < args.count else { throw UsageError("Missing value for -o", topic: "ssh") }
+        output = args[i + 1]
+        i += 2
+      case "-n", "--namespace":
+        guard i + 1 < args.count else { throw UsageError("Missing value for -n", topic: "ssh") }
+        namespace = args[i + 1]
+        i += 2
+      default:
+        positional.append(args[i])
+        i += 1
+      }
+    }
+    guard positional.count == 2 else {
+      throw UsageError(
+        "Usage: skamgr ssh sign <key> <file> [-o <sig>] [-n <namespace>]", topic: "ssh")
+    }
+    try SSHFileCrypto.sign(
+      selector: positional[0], filePath: positional[1], outputPath: output, namespace: namespace)
+  }
+
+  private static func dispatchSSHVerify(_ args: [String]) throws {
+    var positional: [String] = []
+    var namespace = "file"
+    var i = 0
+    while i < args.count {
+      switch args[i] {
+      case "-n", "--namespace":
+        guard i + 1 < args.count else { throw UsageError("Missing value for -n", topic: "ssh") }
+        namespace = args[i + 1]
+        i += 2
+      default:
+        positional.append(args[i])
+        i += 1
+      }
+    }
+    guard positional.count == 3 else {
+      throw UsageError(
+        "Usage: skamgr ssh verify <key> <file> <sig> [-n <namespace>]", topic: "ssh")
+    }
+    try SSHFileCrypto.verify(
+      selector: positional[0], filePath: positional[1], sigPath: positional[2],
+      namespace: namespace)
   }
 }

@@ -69,6 +69,8 @@ struct LiquidGlassTabs<Option: Hashable & Identifiable>: View {
           } label: {
             Text(title(option))
               .font(.callout.weight(active ? .semibold : .medium))
+              .lineLimit(1)
+              .minimumScaleFactor(0.85)
               .foregroundStyle(
                 active
                   ? (tint != nil ? Color.white : Color.primary)

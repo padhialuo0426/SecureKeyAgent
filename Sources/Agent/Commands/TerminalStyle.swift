@@ -50,9 +50,6 @@ enum TerminalStyle {
   static func dim(_ text: String, color: Bool = stdoutColor) -> String {
     wrap(text, code: "2", color: color)
   }
-  static func red(_ text: String, color: Bool = stdoutColor) -> String {
-    wrap(text, code: "31", color: color)
-  }
   static func yellow(_ text: String, color: Bool = stdoutColor) -> String {
     wrap(text, code: "33", color: color)
   }

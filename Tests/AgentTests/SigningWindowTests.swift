@@ -34,7 +34,7 @@ import Testing
   let x = TerminalSession(uid: 501, sid: 56, tty: 123, seconds: 400, micros: 10)
   let y = TerminalSession(uid: 501, sid: 56, tty: 123, seconds: 401, micros: 12)
   let z = TerminalSession(uid: 501, sid: 57, tty: 124, seconds: 400, micros: 10)
-  #expect(x.tag.count == 16 && x.tag != y.tag && x.tag != z.tag)
+  #expect(x != y && x != z && y != z)
   let a = SigningScope(session: x, key: Data([3]))
   let b = SigningScope(session: y, key: Data([3]))
   let c = SigningScope(session: x, key: Data([4]))

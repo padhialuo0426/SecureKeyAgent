@@ -7,7 +7,7 @@ import Foundation
 
 enum Help {
   static let topics = [
-    "ls", "status", "pub", "policy", "lock", "ssh", "gpg", "enclave", "doctor", "completion",
+    "ls", "status", "pub", "policy", "lock", "meta", "ssh", "gpg", "enclave", "doctor", "completion",
   ]
 
   static func render(_ topic: String? = nil, language: PromptLanguage = .current) -> String {
@@ -31,6 +31,7 @@ enum Help {
         "  pub <key>       " + t("Print a key's public key", "输出指定密钥的公钥", "輸出指定金鑰的公鑰", "公開鍵を出力", "공개 키 출력"),
         "  policy          " + t("View or update key access policies (L0–L3)", "查看或修改密钥访问策略（L0–L3）", "檢視或修改金鑰存取政策（L0–L3）", "アクセス方針（L0–L3）を確認・変更", "접근 정책(L0–L3) 조회 및 변경"),
         "  lock [scope]    " + t("Revoke temporary approvals (all | ssh | gpg)", "撤销活跃临时授权（all | ssh | gpg）", "撤銷活躍暫時授權（all | ssh | gpg）", "一時承認を取り消す（all | ssh | gpg）", "임시 승인 취소 (all | ssh | gpg)"),
+        "  meta <key>      " + t("View or edit key notes and deployed hosts", "查看或编辑密钥备注与部署主机清单", "檢視或編輯金鑰備註與部署主機清單", "鍵のメモと配備先ホストを確認・編集", "키 메모 및 배포 호스트 조회·편집"),
         "",
         t("MANAGEMENT", "密钥与环境管理", "金鑰與環境管理", "管理コマンド", "관리 명령"),
         "  ssh             " + t("Import, create, export, or serve SSH keys", "导入、新建、导出或代理 SSH 密钥", "匯入、建立、匯出或代理 SSH 金鑰", "SSH 鍵の読み込み・作成・書き出し・起動", "SSH 키 가져오기·생성·내보내기·실행"),
@@ -128,27 +129,45 @@ enum Help {
           "L1 セッションと一時 L0 を終了します。永続 L0 には影響しません。",
           "모든 L1 세션과 임시 L0를 종료합니다. 영구 L0는 유지됩니다."),
       ].joined(separator: "\n")
+    case "meta":
+      return [
+        "skamgr meta — " + t("View or edit key notes and deployed hosts", "查看或编辑密钥备注与部署主机", "檢視或編輯金鑰備註與部署主機", "鍵のメモと配備先ホストを管理", "키 메모 및 배포 호스트 관리"),
+        "",
+        t("USAGE", "用法", "用法", "使い方", "사용법"),
+        "  skamgr meta <key>",
+        "  skamgr meta <key> [--note <text>] [--add-host <host>] [--rm-host <host>] [--clear]",
+      ].joined(separator: "\n")
     case "ssh":
       return [
-        "skamgr ssh — " + t("Import, create, export, or serve SSH keys", "导入、新建、导出或代理 SSH 密钥", "匯入、建立、匯出或代理 SSH 金鑰", "SSH 鍵の管理とエージェント起動", "SSH 키 관리 및 에이전트 실행"),
+        "skamgr ssh — " + t("Import, create, sign, or manage SSH keys & certificates", "导入、新建、签文件或管理 SSH 密钥与证书", "匯入、建立、簽檔或管理 SSH 金鑰與憑證", "SSH 鍵・証明書・ファイル署名の管理", "SSH 키·인증서·파일 서명 관리"),
         "",
         t("USAGE", "用法", "用法", "使い方", "사용법"),
         "  skamgr ssh import <name> <file> [--passphrase-stdin]",
         "  skamgr ssh new <name> <algorithm> [bits]",
         "  skamgr ssh export <name> --output <new-file>",
         "  skamgr ssh rm <name> <SHA256:fingerprint>",
+        "  skamgr ssh cert <key> [set <cert-path> | rm | show]",
+        "  skamgr ssh sign <key> <file> [-o <sig>] [-n <namespace>]",
+        "  skamgr ssh verify <key> <file> <sig> [-n <namespace>]",
+        "  skamgr ssh fido-import [--prefix <name>]",
         "  skamgr ssh migrate [name | --all]",
         "  skamgr ssh serve",
       ].joined(separator: "\n")
     case "gpg":
       return [
-        "skamgr gpg — " + t("Managed OpenPGP keyring and GnuPG wrapper", "受管 OpenPGP 密钥环与内置 GnuPG", "受管 OpenPGP 金鑰庫與內建 GnuPG", "管理下の OpenPGP 鍵束と GnuPG", "관리형 OpenPGP 키링 및 GnuPG"),
+        "skamgr gpg — " + t("Managed OpenPGP keyring, contacts, and file crypto", "受管 OpenPGP 密钥环、联系人公钥与文件加解密", "受管 OpenPGP 金鑰庫、聯絡人公鑰與檔案加解密", "管理下の OpenPGP 鍵束・連絡先・ファイル暗号化", "관리형 OpenPGP 키링·연락처·파일 암호화"),
         "",
         t("USAGE", "用法", "用法", "使い方", "사용법"),
         "  skamgr gpg init",
         "  skamgr gpg import <file> [--passphrase-stdin]",
+        "  skamgr gpg import-contact <public-file>",
+        "  skamgr gpg remove-contact <fingerprint>",
         "  skamgr gpg new <uid> <algorithm> <bits> <usage> <expiry>",
         "  skamgr gpg subkey <primary-fpr> <algorithm> <bits> <usage> <expiry>",
+        "  skamgr gpg sign-file <key> <file> [-o <sig>] [--binary]",
+        "  skamgr gpg verify-file <file> <sig>",
+        "  skamgr gpg encrypt-file -r <key> <file> [-o <out>] [--binary]",
+        "  skamgr gpg decrypt-file <file> <output>",
         "  skamgr gpg serve",
         "  skamgr gpg <gpg-args...>",
       ].joined(separator: "\n")

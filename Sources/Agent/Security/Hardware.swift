@@ -26,6 +26,43 @@ func authorize<T>(_ reason: String, _ operation: (LAContext) throws -> T) throws
     "macOS owner authentication unavailable")
   return try operation(ctx)
 }
+
+private final class SharedAuthEvalBox: @unchecked Sendable {
+  var ok = false
+  var error: Error?
+}
+
+/// Evaluate macOS owner authentication once for a single compound transaction (e.g.
+/// unlocking a key AND hardware-signing `policy-v2`), then immediately invalidate
+/// the context on return so no authorization persists beyond the transaction.
+func withSharedAuth<T>(_ reason: String, _ operation: (LAContext?) throws -> T) throws -> T {
+  #if INTEGRATION_FIXTURE
+    try require(
+      fm.fileExists(atPath: vault.appendingPathComponent("fixture-approved").path),
+      "Fixture denied")
+    return try operation(nil)
+  #else
+    TerminalStyle.notifyHardwareApprovalIfInteractive()
+    let ctx = LAContext()
+    defer { ctx.invalidate() }
+    ctx.localizedReason = reason
+    ctx.touchIDAuthenticationAllowableReuseDuration = 0
+    try require(
+      ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil),
+      "macOS owner authentication unavailable")
+    let box = SharedAuthEvalBox()
+    let sem = DispatchSemaphore(value: 0)
+    ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, err in
+      box.ok = success
+      box.error = err
+      sem.signal()
+    }
+    sem.wait()
+    if let err = box.error { throw err }
+    try require(box.ok, "Owner authentication failed")
+    return try operation(ctx)
+  #endif
+}
 func requireInteraction(_ operation: (LAContext) throws -> Void) throws {
   let ctx = LAContext()
   defer { ctx.invalidate() }

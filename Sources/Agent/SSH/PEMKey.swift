@@ -319,8 +319,4 @@ enum PEMKey {
       offset += n
     }
   }
-
-  static func wipeFile(_ url: URL) {
-    SecureScratch.wipeFile(url)
-  }
 }

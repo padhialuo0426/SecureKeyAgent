@@ -10,13 +10,13 @@ struct MenuBarContent: View {
   @Environment(\.openWindow) private var openWindow
 
   private var copyableKeys: [KeyInfo] {
-    store.keys.filter { $0.provider == .ssh || $0.provider == .gpg || $0.supportsEnclaveSSH }
+    store.ownKeys.filter { $0.provider == .ssh || $0.provider == .gpg || $0.supportsEnclaveSSH }
   }
   private var activeSessions: Int {
-    store.keys.reduce(0) { $0 + ($1.sessions?.count ?? 0) }
+    store.ownKeys.reduce(0) { $0 + ($1.sessions?.count ?? 0) }
   }
   private var unattendedCount: Int {
-    store.keys.filter { $0.level == "auto" }.count
+    store.ownKeys.filter { $0.level == "auto" }.count
   }
 
   var body: some View {
@@ -26,6 +26,21 @@ struct MenuBarContent: View {
         statusRow(label: "GPG", state: monitor.state(for: .gpg))
         if activeSessions > 0 || unattendedCount > 0 {
           Text(summaryLine)
+        }
+        if store.expiryMonitor.hasWarnings {
+          Button(
+            tr(
+              "Expiring soon: \(store.expiryMonitor.items.count)",
+              "即将到期 / 已过期：\(store.expiryMonitor.items.count) 项",
+              "即將到期 / 已過期：\(store.expiryMonitor.items.count) 項",
+              "期限間近 / 期限切れ：\(store.expiryMonitor.items.count) 件",
+              "만료 임박 / 만료됨: \(store.expiryMonitor.items.count)개"),
+            systemImage: "calendar.badge.exclamationmark"
+          ) {
+            store.overview = .expiry
+            openWindow(id: "library")
+            NSApp.activate()
+          }
         }
         Divider()
       }

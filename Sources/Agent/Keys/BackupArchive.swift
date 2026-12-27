@@ -88,8 +88,8 @@ enum BackupArchive {
     var files = source.files
     for (path, bytes) in source.files {
       try require(
-        LibraryArchive.accepted(path) && !path.hasPrefix("enclave/") && !path.hasPrefix("signing.")
-          && !["gpg/trustdb.gpg", "gpg/tofu.db", "git-allowed-signers"].contains(path),
+        LibraryArchive.accepted(path) && !path.hasPrefix("enclave/")
+          && !["gpg/trustdb.gpg", "gpg/tofu.db"].contains(path),
         "Unsupported portable entry")
       var binding: Data?
       if path.hasSuffix("/envelope") {

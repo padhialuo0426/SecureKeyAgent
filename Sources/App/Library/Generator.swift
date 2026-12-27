@@ -89,10 +89,37 @@ struct Generator: View {
         "Device-bound hardware key. Only the public key can be exported.", "硬件密钥绑定此设备，只能导出公钥。",
         "硬體金鑰綁定此裝置，只能匯出公開金鑰。", "デバイスに紐づく鍵です。公開鍵のみ書き出せます。", "기기에 연결된 하드웨어 키입니다. 공개 키만 내보낼 수 있습니다.")
     case .gpg:
+      if let spec {
+        switch spec.gpgCompatibility {
+        case .standardV4:
+          return tr(
+            "Sealed in Apple Keychain (ML-KEM-1024 + AES-256-GCM). OpenPGP v4 — broadly compatible including GitHub.",
+            "独立使用 ML-KEM-1024 + AES-256-GCM 密封存入钥匙串。标准 OpenPGP v4 格式，广泛兼容（支持 GitHub）。",
+            "獨立使用 ML-KEM-1024 + AES-256-GCM 密封儲存至鑰匙圈。標準 OpenPGP v4 格式，廣泛相容（支援 GitHub）。",
+            "ML-KEM-1024 + AES-256-GCM でキーチェーンに保護保存。標準 OpenPGP v4（GitHub 対応）。",
+            "ML-KEM-1024 + AES-256-GCM으로 키체인에 보호 저장. 표준 OpenPGP v4(GitHub 호환).")
+        case .gnupg25PQ:
+          return tr(
+            "LibrePGP v5 post-quantum hybrid (GnuPG 2.5+). Great for local encryption; GitHub currently rejects v5/ML-KEM subkeys.",
+            "LibrePGP v5 后量子混合加密（仅 GnuPG 2.5+ / 本地加密推荐；GitHub 目前不支持含 v5/ML-KEM 子密钥的公钥）。",
+            "LibrePGP v5 後量子混合加密（僅 GnuPG 2.5+；GitHub 目前不支援 v5/ML-KEM 子金鑰）。",
+            "LibrePGP v5 耐量子ハイブリッド（GnuPG 2.5+ 専用。GitHub では現在未対応）。",
+            "LibrePGP v5 양자내성 하이브리드(GnuPG 2.5+ 전용. GitHub은 현재 미지원).")
+        case .rfc9580:
+          return tr(
+            "Optional RFC 9580/9980 v6 format (needs --allow-9980). Not yet supported by GitHub.",
+            "可选 RFC 9580/9980 v6 格式（需 --allow-9980；GitHub 暂不支持）。",
+            "選用 RFC 9580/9980 v6 格式（需 --allow-9980；GitHub 暫不支援）。",
+            "RFC 9580/9980 v6 形式（--allow-9980 が必要。GitHub 未対応）。",
+            "RFC 9580/9980 v6 형식(--allow-9980 필요. GitHub 미지원).")
+        }
+      }
       return tr(
-        "Software key in the protected keyring. Add encryption subkeys from the primary key.",
-        "软件密钥保存在受保护的密钥环中。可从主密钥添加加密子密钥。", "軟體金鑰儲存於受保護的鑰匙圈。可從主金鑰新增加密子金鑰。",
-        "保護された鍵束に保存します。主鍵から暗号化副鍵を追加できます。", "보호된 키링에 저장됩니다. 기본 키에 암호화 하위 키를 추가할 수 있습니다.")
+        "Sealed in Apple Keychain (ML-KEM-1024 + AES-256-GCM).",
+        "独立密封保存在 Apple 钥匙串中（ML-KEM-1024 + AES-256-GCM）。",
+        "獨立密封儲存於 Apple 鑰匙圈中（ML-KEM-1024 + AES-256-GCM）。",
+        "Apple キーチェーンに保護保存されます（ML-KEM-1024 + AES-256-GCM）。",
+        "Apple 키체인에 보호 저장됩니다(ML-KEM-1024 + AES-256-GCM).")
     }
   }
   var body: some View {
@@ -164,11 +191,16 @@ struct Generator: View {
         }
         GridRow {
           fieldLabel(tr("Algorithm", "算法", "演算法", "アルゴリズム", "알고리즘"))
-          Picker(tr("Algorithm", "算法", "演算法", "アルゴリズム", "알고리즘"), selection: $choice) {
-            if algorithms.isEmpty { Text("—").tag("") }
-            ForEach(algorithms) { a in Text(a.title).tag(a.id) }
-          }.labelsHidden()
-            .onChange(of: choice) { syncAlgorithmSelection() }
+          VStack(alignment: .leading, spacing: 5) {
+            Picker(tr("Algorithm", "算法", "演算法", "アルゴリズム", "알고리즘"), selection: $choice) {
+              if algorithms.isEmpty { Text("—").tag("") }
+              ForEach(algorithms) { a in Text(a.title).tag(a.id) }
+            }.labelsHidden()
+              .onChange(of: choice) { syncAlgorithmSelection() }
+            if provider == .gpg, let spec {
+              gpgCompatibilityPill(spec.gpgCompatibility)
+            }
+          }
         }
         if let spec, !spec.sizes.isEmpty {
           GridRow {
@@ -227,8 +259,31 @@ struct Generator: View {
       }
     }
     .padding(24)
-    .frame(width: 500, height: draft.parent == nil ? 468 : 370)
+    .frame(width: 500, height: draft.parent == nil ? 492 : 440)
     .onAppear { syncAlgorithmSelection() }
+  }
+
+  @ViewBuilder private func gpgCompatibilityPill(_ tier: Algorithm.CompatibilityTier) -> some View {
+    switch tier {
+    case .standardV4:
+      StatusPill(
+        text: tr("GitHub & OpenPGP v4 Compatible", "广泛兼容 · 支持 GitHub（OpenPGP v4）", "廣泛相容 · 支援 GitHub（OpenPGP v4）", "GitHub・OpenPGP v4 互換", "GitHub · OpenPGP v4 호환"),
+        systemImage: "checkmark.seal.fill",
+        tint: .green
+      )
+    case .gnupg25PQ:
+      StatusPill(
+        text: tr("GnuPG 2.5 PQ · Not for GitHub", "GnuPG 2.5 后量子 · GitHub 暂不支持", "GnuPG 2.5 後量子 · GitHub 不支援", "GnuPG 2.5 耐量子・GitHub 非対応", "GnuPG 2.5 양자내성 · GitHub 미지원"),
+        systemImage: "exclamationmark.triangle.fill",
+        tint: .orange
+      )
+    case .rfc9580:
+      StatusPill(
+        text: tr("RFC 9580 v6 · Experimental", "RFC 9580 v6 · 实验性格式", "RFC 9580 v6 · 實驗性格式", "RFC 9580 v6・実験的", "RFC 9580 v6 · 실험적"),
+        systemImage: "flask.fill",
+        tint: .purple
+      )
+    }
   }
 
   private func fieldLabel(_ text: String) -> some View {

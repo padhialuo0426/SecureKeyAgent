@@ -60,10 +60,6 @@ enum GPGImport {
     KeyMigration.killScratchAgent(in: scratch)
   }
 
-  private static func wipeDirectory(_ dir: URL) {
-    SecureScratch.wipeDirectory(dir)
-  }
-
   private static func runScratchGPG(
     gpgBin: String, scratch: URL, args: [String], passphrase: UnsafeRawBufferPointer? = nil
   ) throws -> (status: Int32, stdout: Data, stderr: Data) {

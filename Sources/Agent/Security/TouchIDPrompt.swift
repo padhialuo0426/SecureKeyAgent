@@ -9,7 +9,7 @@ typealias PromptLanguage = ManagerLanguage
 enum TouchIDPrompt {
   case ssh(String, String)
   case export(String, String, String)
-  case gpg, signTest, kemTest
+  case signTest, kemTest
   case file(Int, String)
 
   func reason(_ lang: PromptLanguage = .current) -> String {
@@ -31,10 +31,6 @@ enum TouchIDPrompt {
         "SSH 秘密鍵「\(name)」をファイルに書き出す",
         "SSH 개인 키 ‘\(name)’을 파일로 내보내기")
       return "\(action) (\(fingerprint.prefix(19))…)\n\(path)"
-    case .gpg:
-      return text(
-        "unlock the local GPG key", "解锁本地 GPG 密钥", "解鎖本機 GPG 金鑰", "ローカルの GPG 鍵を解除", "로컬 GPG 키 잠금 해제"
-      )
     case .signTest:
       return text(
         "test signing with a temporary key", "用临时密钥测试签名", "以暫時金鑰測試簽署", "一時鍵で署名をテスト", "임시 키로 서명 테스트")

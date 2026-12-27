@@ -2,6 +2,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import LocalAuthentication
 
 // Helpers are short-lived invocations of the same executable via a private symlink.
 @_silgen_name("proc_pidpath") private func pidPath(
@@ -28,9 +29,10 @@ struct Envelope: Codable, Equatable {
       return Envelope(key: key.dataRepresentation, ct: pair.encapsulated, deviceOwner: true)
     #endif
   }
-  func unlockFile(reason: String, binding: Data, approval: SigningAuthorization? = nil) throws
-    -> SymmetricKey
-  {
+  func unlockFile(
+    reason: String, binding: Data, approval: SigningAuthorization? = nil,
+    context: LAContext? = nil
+  ) throws -> SymmetricKey {
     #if INTEGRATION_FIXTURE
       try require(
         key.isEmpty
@@ -44,7 +46,7 @@ struct Envelope: Codable, Equatable {
     #else
       return try unlock(
         reason: reason,
-        binding: binding, approval: approval)
+        binding: binding, approval: approval, context: context)
     #endif
   }
 }

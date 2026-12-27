@@ -270,22 +270,39 @@ enum PolicyCommand {
     }
 
     if level == .auto {
-      try PolicyStore.change(target + " → auto", verifiedByKey: true) { state in
-        try state.requireUsable(target, grips: grips)
-        let envelope: Envelope
-        if let record {
-          envelope = try Automation.persistent(record, desktop: desktop)
-        } else if let gpgRecord {
-          envelope = try Automation.persistent(gpgRecord, desktop: desktop)
-        } else if let protectedKey, protectedKey.target == target {
-          try PolicyConsent.warning(display, persistent: true, desktop: desktop)
-          let material = try protectedKey.authorizeUse(label: display)
-          envelope = try Automation.wrap(material, binding: protectedKey.binding)
-        } else {
-          throw Failure("Unattended use not available")
+      let consentTarget: String
+      if let record {
+        consentTarget = record.identity.name + " " + record.identity.fingerprint
+      } else if let gpgRecord {
+        consentTarget = "GPG " + gpgRecord.fingerprint
+      } else if let protectedKey, protectedKey.target == target {
+        consentTarget = display
+      } else {
+        throw Failure("Unattended use not available")
+      }
+      try PolicyConsent.warning(consentTarget, persistent: true, desktop: desktop)
+      let promptText = Automation.prompt(consentTarget, persistent: true)
+      try withSharedAuth(promptText) { sharedCtx in
+        try PolicyStore.change(
+          target + " → auto", verifiedByKey: true, authContext: sharedCtx
+        ) { state in
+          try state.requireUsable(target, grips: grips)
+          let envelope: Envelope
+          if let record {
+            envelope = try Automation.persistent(
+              record, desktop: desktop, context: sharedCtx, warned: true)
+          } else if let gpgRecord {
+            envelope = try Automation.persistent(
+              gpgRecord, desktop: desktop, context: sharedCtx, warned: true)
+          } else if let protectedKey, protectedKey.target == target {
+            let material = try protectedKey.authorizeUse(label: display, context: sharedCtx)
+            envelope = try Automation.wrap(material, binding: protectedKey.binding)
+          } else {
+            throw Failure("Unattended use not available")
+          }
+          state.rules[target] = KeyRule(
+            level: .auto, label: name, grips: grips, signingEnvelope: envelope)
         }
-        state.rules[target] = KeyRule(
-          level: .auto, label: name, grips: grips, signingEnvelope: envelope)
       }
     } else {
       try PolicyStore.change(target + " → " + (level?.label ?? "inherit")) { state in

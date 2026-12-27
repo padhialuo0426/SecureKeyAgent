@@ -809,6 +809,139 @@ func integration() throws {
   try origMarker.write(to: policyMarker)
   try run(app, ["policy", "default"])
   print("PASS · v1.5.0 ML-DSA-87 signed policy-v2 integrity and tamper rejection")
+
+  // v1.6.0 Regression: Key metadata (note & deployed hosts) + SSH file sign/verify + SSH certificates
+  try run(app, ["meta", "hot-rsa", "--note", "Release deploy key", "--add-host", "github.com", "--add-host", "prod-1"])
+  let metaInv = try JSONSerialization.jsonObject(with: run(app, ["ls", "--json"])) as? [String: Any]
+  let metaKey = (metaInv?["keys"] as? [[String: Any]])?.first(where: { $0["id"] as? String == "ssh:hot-rsa" })
+  guard metaKey?["note"] as? String == "Release deploy key",
+    (metaKey?["hosts"] as? [String]) == ["github.com", "prod-1"]
+  else { throw TestFailure("Metadata not reflected in ls --json") }
+
+  // SSH file sign & verify (works even while background SSH service is stopped!)
+  let sshSignInput = temp.appendingPathComponent("release-artifact.txt")
+  let sshSigOutput = temp.appendingPathComponent("release-artifact.txt.sig")
+  try Data("v1.6.0-ssh-file-sign-check\n".utf8).write(to: sshSignInput)
+  try run(app, ["ssh", "sign", "hot-rsa", sshSignInput.path, "-o", sshSigOutput.path])
+  try run(app, ["ssh", "verify", "hot-rsa", sshSignInput.path, sshSigOutput.path])
+  // Tampered file must fail SSH verification
+  try Data("tampered\n".utf8).write(to: sshSignInput)
+  try run(app, ["ssh", "verify", "hot-rsa", sshSignInput.path, sshSigOutput.path], ok: false)
+
+  // SSH Certificate attach, inspect, reject mismatched cert, and serve via UnifiedSSHAgent
+  let caKey = temp.appendingPathComponent("test_ca")
+  try run("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", caKey.path])
+  let certPub = temp.appendingPathComponent("hot-rsa-cert-src.pub")
+  try run(app, ["pub", "hot-rsa"]).write(to: certPub)
+  try run("/usr/bin/ssh-keygen", ["-q", "-s", caKey.path, "-I", "ops-hot-rsa", "-n", "ops,deploy", "-V", "+1d", certPub.path])
+  let generatedCert = temp.appendingPathComponent("hot-rsa-cert-src-cert.pub")
+  try run(app, ["ssh", "cert", "hot-rsa", "set", generatedCert.path])
+  let certInv = try JSONSerialization.jsonObject(with: run(app, ["ls", "--json"])) as? [String: Any]
+  let certKey = (certInv?["keys"] as? [[String: Any]])?.first(where: { $0["id"] as? String == "ssh:hot-rsa" })
+  let certDict = certKey?["sshCertificate"] as? [String: Any]
+  guard certDict?["keyID"] as? String == "ops-hot-rsa",
+    (certDict?["principals"] as? [String]) == ["ops", "deploy"]
+  else { throw TestFailure("SSH certificate missing from inventory") }
+  // Mismatched certificate for another key must be rejected
+  try run(app, ["ssh", "cert", "demo-ed255190", "set", generatedCert.path], ok: false)
+  // Verify UnifiedSSHAgent serves the attached certificate identity
+  let certAgent = try start(app, ["_service", "run", "ssh"])
+  defer {
+    if certAgent.isRunning { certAgent.terminate(); certAgent.waitUntilExit() }
+  }
+  for _ in 0..<50 {
+    if fm.fileExists(atPath: sock) { break }
+    usleep(50_000)
+  }
+  let agentListWithCert = String(decoding: try run("/usr/bin/ssh-add", ["-L"]), as: UTF8.self)
+  guard agentListWithCert.contains("ssh-rsa-cert-v01@openssh.com") else {
+    throw TestFailure("UnifiedSSHAgent did not expose attached SSH certificate")
+  }
+  certAgent.terminate()
+  certAgent.waitUntilExit()
+  try run(app, ["ssh", "cert", "hot-rsa", "rm"])
+  print("PASS · v1.6.0 metadata, SSH file sign/verify, and SSH certificate agent serving")
+
+  // v1.6.0 Regression: GPG file sign/verify/encrypt/decrypt + GPG public contact import/remove
+  let gpgMsgFile = temp.appendingPathComponent("gpg-doc.txt")
+  let gpgSigFile = temp.appendingPathComponent("gpg-doc.txt.asc")
+  let gpgEncFile = temp.appendingPathComponent("gpg-doc.enc.asc")
+  let gpgDecFile = temp.appendingPathComponent("gpg-doc.dec.txt")
+  try Data("v1.6.0-gpg-file-crypto-payload\n".utf8).write(to: gpgMsgFile)
+  try run(app, ["gpg", "sign-file", extFPR, gpgMsgFile.path, "-o", gpgSigFile.path])
+  try run(app, ["gpg", "verify-file", gpgMsgFile.path, gpgSigFile.path])
+  try run(app, ["gpg", "encrypt-file", "-r", extFPR, gpgMsgFile.path, "-o", gpgEncFile.path])
+  try run(app, ["gpg", "decrypt-file", gpgEncFile.path, gpgDecFile.path])
+  guard try Data(contentsOf: gpgDecFile) == Data("v1.6.0-gpg-file-crypto-payload\n".utf8) else {
+    throw TestFailure("GPG file decrypt mismatch")
+  }
+  // Multi-chunk (>128 KiB) & 0-byte GPG file encrypt/decrypt round-trip + refuse writing into vault
+  let largePlain = Data((0..<140_000).map { UInt8($0 & 0xFF) })
+  let largeSrc = temp.appendingPathComponent("gpg-large.bin")
+  let largeEnc = temp.appendingPathComponent("gpg-large.gpg")
+  let largeDec = temp.appendingPathComponent("gpg-large.dec.bin")
+  try largePlain.write(to: largeSrc)
+  try run(app, ["gpg", "encrypt-file", "--binary", "-r", extFPR, largeSrc.path, "-o", largeEnc.path])
+  try run(app, ["gpg", "decrypt-file", largeEnc.path, largeDec.path])
+  guard try Data(contentsOf: largeDec) == largePlain else {
+    throw TestFailure("GPG >128 KiB multi-chunk decrypt mismatch")
+  }
+  let emptySrc = temp.appendingPathComponent("gpg-empty.bin")
+  let emptyEnc = temp.appendingPathComponent("gpg-empty.gpg")
+  let emptyDec = temp.appendingPathComponent("gpg-empty.dec.bin")
+  try Data().write(to: emptySrc)
+  try run(app, ["gpg", "encrypt-file", "--binary", "-r", extFPR, emptySrc.path, "-o", emptyEnc.path])
+  try run(app, ["gpg", "decrypt-file", emptyEnc.path, emptyDec.path])
+  guard fm.fileExists(atPath: emptyDec.path), try Data(contentsOf: emptyDec).isEmpty else {
+    throw TestFailure("GPG 0-byte decrypt failed to materialize empty output")
+  }
+  try run(
+    app,
+    ["gpg", "decrypt-file", gpgEncFile.path, vault.appendingPathComponent("evil-drop.txt").path],
+    ok: false)
+
+  // Import a public-only GPG contact certificate and reject private key via import-contact
+  try run(app, ["gpg", "import-contact", ascURL.path], ok: false)
+  let contactGPG = URL(fileURLWithPath: "/tmp/ska-ct-" + String(UUID().uuidString.prefix(8)))
+  try fm.createDirectory(at: contactGPG, withIntermediateDirectories: true)
+  try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: contactGPG.path)
+  defer { try? fm.removeItem(at: contactGPG) }
+  @discardableResult func runContactGPG(_ args: [String]) throws -> Data {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: gpgExec)
+    p.arguments = ["--no-options", "--homedir", contactGPG.path, "--batch", "--no-tty"] + args
+    p.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "GNUPGHOME": contactGPG.path]
+    let out = Pipe()
+    p.standardOutput = out
+    p.standardError = FileHandle.nullDevice
+    p.standardInput = FileHandle.nullDevice
+    try p.run()
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    guard p.terminationStatus == 0 else { throw TestFailure("contact gpg failed") }
+    return data
+  }
+  try runContactGPG(["--passphrase", "", "--quick-gen-key", "Alice Contact <alice@example.invalid>", "ed25519", "cert,sign", "1y"])
+  let ctList = String(decoding: try runContactGPG(["--with-colons", "--list-keys"]), as: UTF8.self)
+  guard let ctFPR = ctList.split(separator: "\n").first(where: { $0.hasPrefix("fpr:") })?.split(separator: ":", omittingEmptySubsequences: false).dropFirst(9).first.map(String.init)
+  else { throw TestFailure("Missing contact FPR") }
+  try runContactGPG(["--passphrase", "", "--quick-add-key", ctFPR, "cv25519", "encr", "1y"])
+  let ctPubBytes = try runContactGPG(["--armor", "--export", ctFPR])
+  let ctPubURL = temp.appendingPathComponent("alice-contact.asc")
+  try ctPubBytes.write(to: ctPubURL)
+  try run(app, ["gpg", "import-contact", ctPubURL.path])
+  let ctInv = try JSONSerialization.jsonObject(with: run(app, ["ls", "--json"])) as? [String: Any]
+  let ctItem = (ctInv?["keys"] as? [[String: Any]])?.first(where: { $0["fingerprint"] as? String == ctFPR })
+  guard ctItem?["isContact"] as? Bool == true && ctItem?["hasPrivateMaterial"] as? Bool == false else {
+    throw TestFailure("Imported contact not flagged as public contact")
+  }
+  // Encrypt a file to the imported public contact!
+  let toAlice = temp.appendingPathComponent("for-alice.asc")
+  try run(app, ["gpg", "encrypt-file", "-r", ctFPR, gpgMsgFile.path, "-o", toAlice.path])
+  try run(app, ["gpg", "remove-contact", ctFPR])
+  // Refusing to remove own private key via remove-contact
+  try run(app, ["gpg", "remove-contact", extFPR], ok: false)
+  print("PASS · v1.6.0 GPG file sign/verify/encrypt/decrypt and public contact lifecycle")
 }
 do { try integration() } catch {
   print("FAIL", error)

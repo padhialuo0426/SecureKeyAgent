@@ -195,7 +195,7 @@ private func makeSampleKeys() -> [KeyInfo] {
 
 @MainActor
 @Test func importViewKindsAndFilenameNormalization() {
-  #expect(SSHImportView.Kind.allCases == [.ssh, .gpg])
+  #expect(SSHImportView.Kind.allCases == [.ssh, .gpg, .contact, .fido])
   #expect(SSHImportView.suggestedName(for: URL(filePath: "/tmp/deploy_prod.pkcs8")) == "deploy_prod")
   #expect(SSHImportView.suggestedName(for: URL(filePath: "/tmp/---My Key!@#.pem")) == "my-key")
   #expect(

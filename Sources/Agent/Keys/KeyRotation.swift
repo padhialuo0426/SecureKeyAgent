@@ -53,13 +53,12 @@ enum KeyRotation {
       out(proof)
       return
     }
-    try PolicyConsent.authenticate("L3 · " + old.fingerprint + " → " + next.fingerprint)
     let target: String
     switch old.protection {
     case "named", "ssh", "enclave": target = old.protection + "/" + old.fingerprint
     default: throw Failure("Use OpenPGP certificate management")
     }
-    try PolicyStore.change("L3 · " + old.fingerprint, verifiedByKey: true) { rules in
+    try PolicyStore.change("L3 · " + old.fingerprint + " → " + next.fingerprint) { rules in
       try require(rules == state, "Policy changed")
       _ = try select(args, from: KeyManagerCLI.inventory().keys)
       rules.rules[target] = KeyRule(level: .deny, label: old.fingerprint)

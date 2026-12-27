@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import CryptoKit
 import Darwin
 import Foundation
 
@@ -39,10 +38,5 @@ struct TerminalSession: Hashable {
     guard let leader = Self.info(sid) else { return false }
     return leader.kp_eproc.e_tdev == tty && leader.kp_proc.p_starttime.tv_sec == seconds
       && leader.kp_proc.p_starttime.tv_usec == micros
-  }
-  var tag: String {
-    let material = "\(uid):\(sid):\(tty):\(seconds):\(micros)"
-    return SHA256.hash(data: Data(material.utf8)).prefix(8).map { String(format: "%02x", $0) }
-      .joined()
   }
 }

@@ -26,9 +26,6 @@ struct SigningWindow: Codable, Equatable {
     return setting
   }
   static func current() -> Self? { try? PolicyStore.timing(ssh: true) }
-  static func configure(_ value: String?) throws {
-    try PolicyStore.duration(value, ssh: true, gpg: false)
-  }
   static func revoke() throws { try PolicyStore.revoke(ssh: true) }
 
 }

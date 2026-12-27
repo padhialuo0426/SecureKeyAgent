@@ -44,6 +44,17 @@ extension LibraryArchive {
           && !record.wrapped.ct.isEmpty, "Invalid SSH record")
       keys.append(record.identity.fingerprint)
     }
+    if let metaBytes = files["metadata.json"] {
+      try require(
+        metaBytes.count <= KeyMetadataStore.maxFileBytes,
+        "Backup metadata exceeds size limit")
+      let decoded = try JSONDecoder().decode([String: KeyMetadata].self, from: metaBytes)
+      try require(decoded.count <= KeyMetadataStore.maxKeys, "Backup metadata exceeds key limit")
+      for (_, entry) in decoded {
+        _ = try KeyMetadataStore.sanitizeNote(entry.note)
+        _ = try KeyMetadataStore.sanitizeHosts(entry.hosts)
+      }
+    }
     for (path, bytes) in files {
       if path.hasPrefix("named-ssh/") && path.hasSuffix("/identity.pub") {
         let prefix = String(path.dropLast("identity.pub".count))
@@ -59,6 +70,16 @@ extension LibraryArchive {
           hardware.append(fp)
         } else {
           keys.append(fp)
+        }
+      } else if path.hasPrefix("ssh-certs/") && path.hasSuffix("-cert.pub") {
+        let keyName = String(
+          path.dropFirst("ssh-certs/".count).dropLast("-cert.pub".count))
+        try SSHIdentity.validateName(keyName)
+        try require(bytes.count <= 32768, "SSH certificate in backup is too large")
+        try SecureScratch.withDirectory(prefix: "cert", in: URL.temporaryDirectory) { scratch in
+          let certFile = scratch.appendingPathComponent("check-cert.pub")
+          try SecureScratch.writeExclusive(bytes, to: certFile)
+          _ = try SSHCertificateStore.inspectFile(certFile, scratchParent: scratch)
         }
       } else if path.hasPrefix("enclave/") {
         let key = try JSONDecoder().decode(EnclaveKey.self, from: bytes)
